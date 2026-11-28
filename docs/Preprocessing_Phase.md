@@ -1,67 +1,60 @@
-# Preprocessing Phase — Tiền xử lý & Chống Rò rỉ Dữ liệu (`docs/Preprocessing_Phase.md`)
+# Preprocessing Phase — Tiền xử lý & Chống Rò rỉ Dữ liệu (`src/preprocess.py`)
 
-## 1. Purpose — Mục đích
+## 1. Purpose
 
-Giai đoạn **Preprocessing** (`src/preprocess.py`) thực hiện tách biệt ma trận đặc trưng `X` và biến mục tiêu `y`, phân chia các phân vùng `Train / Train_sub / Validation / Test` với `random_state = 42`, và chuẩn hóa Z-Score bằng `StandardScaler` theo quy tắc **Anti-Data-Leakage**: chỉ `fit` bộ chuẩn hóa trên tập `Train` (`404` mẫu) trước khi `transform` sang `Validation` và `Test`.
+Chuẩn bị dữ liệu đầu vào sạch, đồng nhất thang đo cho mạng nơ-ron **PyTorch MLP** và 3 mô hình học máy đối chiếu, đồng thời tuân thủ nghiêm ngặt quy tắc **Chống Rò rỉ Dữ liệu (Anti-Data-Leakage — Rule 7)**:
+- Tách riêng tập `Test` (`20%`) ngay từ đầu trước khi tính bất kỳ tham số thống kê nào.
+- Chỉ `fit` bộ chuẩn hóa `StandardScaler` trên tập `Train` (`404` mẫu), sau đó dùng chính `μ_train` và `σ_train` đó để `transform` cho `Train` và `Test`.
+- Tách tập `Validation` (`81` mẫu) từ tập `Train` đã chuẩn hóa để giám sát `EarlyStopping` của PyTorch MLP mà tuyệt đối không chạm vào tập `Test`.
 
-## 2. Input — Output
+## 2. Input-Output
 
 ### Input
-
-| Thành phần | Mô tả |
-|---|---|
-| `X_raw` `(506, 13)`, `y_raw` `(506,)` | Ma trận 13 đặc trưng và vector `MEDV` trích xuất từ `data/raw/boston_housing.csv` |
-| `config.yaml -> data, preprocessing` | `test_size: 0.2`, `val_size: 0.2`, `random_state: 42`, cấu hình `StandardScaler(with_mean=True, with_std=True)` |
+- `data/raw/boston_housing.csv` (`506 × 14`).
+- `config.yaml`: `test_size = 0.2`, `validation_split = 0.2`, `random_state = 42`, `scaler_type = "StandardScaler"`.
 
 ### Output
+- **Các phân vùng dữ liệu đã chuẩn hóa (`data/processed/`)**:
+  - `X_train_scaled.pkl` `(404, 13)`, `y_train.pkl` `(404,)` — dùng để huấn luyện 3 mô hình Baseline.
+  - `X_train_sub.pkl` `(323, 13)`, `y_train_sub.pkl` `(323,)` — dùng để cập nhật trọng số PyTorch MLP.
+  - `X_val_scaled.pkl` `(81, 13)`, `y_val.pkl` `(81,)` — dùng để giám sát `EarlyStopping`.
+  - `X_test_scaled.pkl` `(102, 13)`, `y_test.pkl` `(102,)` — khóa kín cho bước đánh giá cuối cùng.
+  - `feature_names.pkl` và `scaler_statistics.json` (lưu `μ_train`, `σ_train` và kết quả kiểm toán `leakage_audit`).
+- **Bộ chuẩn hóa tái sử dụng (`models/`)**:
+  - `models/standard_scaler.pkl` (phục vụ suy luận thực tế ở Inference Phase).
+- **Biểu đồ trực quan (`reports/figures/`)**:
+  - `train_val_test_split.png`.
 
-| Thành phần | Mô tả |
-|---|---|
-| `models/standard_scaler.pkl` | Bộ chuẩn hóa `StandardScaler` đã `fit` duy nhất trên `404` mẫu `Train` |
-| `data/processed/X_train_scaled.pkl`, `y_train.pkl` | Tập Train tổng `(404, 13)` dùng cho 3 mô hình Baseline và kiểm toán |
-| `data/processed/X_train_sub.pkl`, `y_train_sub.pkl` | Tập Train_sub `(323, 13)` dùng cập nhật gradient cho PyTorch MLP |
-| `data/processed/X_val_scaled.pkl`, `y_val.pkl` | Tập Validation `(81, 13)` dùng cho `EarlyStopping` của PyTorch MLP |
-| `data/processed/X_test_scaled.pkl`, `y_test.pkl` | Tập Test Hold-out `(102, 13)` tách biệt hoàn toàn cho đánh giá cuối |
-| `reports/figures/train_val_test_split.png` | Biểu đồ đối chiếu kích thước và phân phối `MEDV` giữa các phân vùng |
+## 3. How to do
 
-## 3. How to do — Quy trình thực hiện
+1. Tách ma trận đặc trưng `X` `(506, 13)` và vector mục tiêu `y = MEDV` `(506,)` bằng `extract_features_and_target()`.
+2. Chia tập `Train` (`404` mẫu — `79.84%`) và `Test` (`102` mẫu — `20.16%`) với `test_size = 0.2`, `random_state = 42`.
+3. Khởi tạo `StandardScaler(with_mean=True, with_std=True)`, gọi `scaler.fit(X_train)` **duy nhất trên 404 mẫu Train** theo công thức:
+   `x_scaled = (x - μ_train) / σ_train`
+4. Biến đổi `X_train_scaled = scaler.transform(X_train)` và `X_test_scaled = scaler.transform(X_test)`.
+5. Tách tiếp `X_train_scaled` (`404` mẫu) thành `X_train_sub` (`323` mẫu — `63.83%` tổng dữ liệu) và `X_val_scaled` (`81` mẫu — `16.01%` tổng dữ liệu) với `validation_split = 0.2`, `random_state = 42`.
+6. Chạy hàm kiểm toán chống rò rỉ dữ liệu (`leakage_audit`) và lưu toàn bộ artifacts xuống `data/processed/` và `models/standard_scaler.pkl`.
+7. Thực thi qua `python -m src.preprocess`, bước 3 của `python run_lab04.py`, hoặc Mục 6–8 của `notebooks/lab04.ipynb`.
 
-```text
-        X_raw (506, 13), y_raw (506,)
-                      |
-                      v
-    [1] Hold-out Split (80% / 20%, seed=42):
-        Train (404)          |  Test (102)
-            |                |      |
-            v                |      |
-    [2] Fit StandardScaler   |      |
-        ONLY on Train (404)  |      |
-            |                |      |
-            +--> transform --+------+--> X_test_scaled (102, 13)
-            |
-            v
-        X_train_scaled (404, 13)
-            |
-            v
-    [3] MLP Internal Split (80% / 20%, seed=42):
-        Train_sub (323, 13)  |  Validation (81, 13)
-```
+## 4. Evaluation metrics
 
-## 4. Evaluation metrics — Chỉ số Kiểm toán Chống Rò rỉ (`lab04.ipynb` Cell 17, 20, 23)
+Kết quả kiểm toán chống rò rỉ dữ liệu (`leakage_audit` — Run ID `20261128_192736_8ef00b`):
 
-- **Leakage Audit (`leakage_free_verified = True`)**:
-  - `scaler_samples_seen`: `404` (chỉ khớp đúng kích thước tập Train, không chạm vào `102` mẫu Test).
-  - `max_diff_scaler_mean_vs_train_raw_mean`: `0.0`.
-  - `max_abs_train_scaled_mean`: `8.52e-16` ($\approx 0.0000$).
-  - `max_abs_train_scaled_std_error`: `2.22e-16` ($\text{Std} = 1.0000$ trên toàn bộ 13 cột Train).
-  - `test_scaled_mean_l2_norm`: `0.460298` (trung bình các cột Test dao động quanh `0`, từ `-0.2188` ở `RM` đến `+0.3058` ở `PTRATIO`, chứng minh không dùng thống kê Test khi chuẩn hóa).
-- **Độ đồng đều phân phối `MEDV`**: `Train` (`Mean = $22.80k`, `Std = $9.32k`), `Train_sub` (`$22.79k ± $9.53k`), `Validation` (`$22.84k ± $8.43k`), `Test` (`$21.49k ± $8.56k`).
+| Chỉ số Kiểm toán | Giá trị Thực nghiệm | Tiêu chuẩn Chấp nhận |
+| :--- | :---: | :---: |
+| `leakage_free_verified` | `True` | Bắt buộc `True` (AC04) |
+| `scaler_samples_seen` | `404` | Đúng bằng số mẫu `Train` (không phải `506`) |
+| `max_diff_scaler_mean_vs_train_raw_mean` | `0.0` | Trùng khớp tuyệt đối với `μ_train` |
+| `max_abs_train_scaled_mean` | `8.52e-16` | Xấp xỉ `0.0000` (sai số dấu phẩy động) |
+| `max_abs_train_scaled_std_error` | `2.22e-16` | Độ lệch chuẩn `Train_scaled` bằng `1.0000` |
+| `test_scaled_mean_l2_norm` | `0.460298` | Khác `0` — bằng chứng `Test` dùng `μ_train, σ_train` |
 
-## 5. Used data — Dữ liệu sử dụng
+- Phân bố biến mục tiêu `MEDV` đồng đều giữa các phân vùng (`Train_sub`, `Validation`, `Test` đều quanh `$21.49k – $22.84k`), đảm bảo đánh giá công bằng.
 
-| Phân vùng | Số mẫu | Tỷ lệ (%) | Mục đích sử dụng |
-|---|---:|---:|---|
-| `Train` tổng | `404` | `79.84%` | Fit `StandardScaler` và huấn luyện 3 Baseline (`Linear`, `Decision Tree`, `Random Forest`) |
-| `Train_sub` | `323` | `63.83%` | Huấn luyện cập nhật trọng số mạng PyTorch MLP |
-| `Validation` | `81` | `16.01%` | Giám sát `val_loss` và kích hoạt `EarlyStopping` |
-| `Test` (Hold-out) | `102` | `20.16%` | Đánh giá độc lập cuối cùng |
+## 5. Used data
+
+- **Đầu vào**: `data/raw/boston_housing.csv` (`506` mẫu × `14` cột).
+- **Phân bổ đầu ra**:
+  - `Train` tổng: `404` mẫu (`79.84%`) = `Train_sub` (`323` mẫu, `63.83%`) + `Validation` (`81` mẫu, `16.01%`).
+  - `Test` độc lập: `102` mẫu (`20.16%`).
+- **Tất cả 13 đặc trưng** đều được giữ nguyên sau chuẩn hóa Z-Score (không cắt bỏ cột).

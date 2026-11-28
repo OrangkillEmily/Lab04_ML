@@ -1,36 +1,34 @@
 """
-Module huấn luyện mô hình (`src/train.py`) cho dự án LAB04: MLP Regression.
+Module huấn luyện mô hình (`src/train.py`) cho dự án LAB04: MLP Regression (PyTorch Edition).
 
 Trách nhiệm của module:
-1. Tải các tập dữ liệu huấn luyện và kiểm định (`X_train_scaled`, `y_train`, `X_train_sub`,
-   `X_val_scaled`, `y_train_sub`, `y_val`) đã được tiền xử lý từ `data/processed/`.
-2. Khởi tạo và biên dịch mô hình **Multilayer Perceptron (MLP) Regression** (`13 -> 32 -> 16 -> 1`).
-3. Huấn luyện MLP trên tập `X_train_sub` (323 mẫu) và theo dõi quá trình hội tụ MSE/MAE trên
-   tập `X_val_scaled` (81 mẫu) kết hợp `EarlyStopping` (tuyệt đối KHÔNG sử dụng tập Test `X_test_scaled`
-   trong suốt quá trình huấn luyện để đảm bảo Rule 7 - Chống Data Leakage).
-4. Huấn luyện 3 mô hình học máy đối chiếu (Baseline Models) trên tập `X_train_scaled`:
-   - `Linear Regression`
-   - `Decision Tree Regressor`
-   - `Random Forest Regressor`
-5. Đo thời gian huấn luyện thực tế của từng mô hình và lưu toàn bộ artifacts:
-   - `models/mlp_regression.pth` (cùng `models/mlp_regression_weights.npz`)
-   - `models/linear_regression.pkl`
-   - `models/decision_tree.pkl`
-   - `models/random_forest.pkl`
-   - `models/mlp_training_history.csv` & `models/mlp_training_history.json`
-   - `models/training_metadata.json`
-6. Tạo các biểu đồ quá trình huấn luyện (Biểu đồ 4, Biểu đồ 5, Biểu đồ thời gian huấn luyện
-   và Biểu đồ phân vùng Train/Val/Test).
+1. Choose a Loss Function & Optimizer :
+   - `build_criterion(loss_name)`: chọn độc lập `nn.MSELoss()`, `nn.L1Loss()`, `nn.SmoothL1Loss()`.
+   - `build_optimizer(model.parameters(), ...)`: chọn độc lập `optim.Adam`, `optim.SGD`, `optim.RMSprop`.
+2. Write the Training Loop (6 bước chuẩn PyTorch):
+   - `train_one_epoch(...)`: thực thi tường minh đúng 6 bước chuẩn PyTorch:
+     (1) Move Data to Device -> (2) Zero Gradients -> (3) Forward Pass ->
+     (4) Calculate Loss -> (5) Backward Pass -> (6) Optimization Step.
+   - `fit_pytorch_mlp(...)`: điều phối vòng lặp qua các epochs, theo dõi `MSE/MAE/MAPE`
+     trên `Train_sub` (`323` mẫu) và `Validation` (`81` mẫu) kèm `EarlyStopping`.
+3. Huấn luyện 3 mô hình học máy đối chiếu (`Linear Regression`, `Decision Tree`, `Random Forest`)
+   trên `X_train_scaled` (`404` mẫu), lưu toàn bộ artifacts (`.pth`, `.pkl`, `.csv`, `.json`) và vẽ biểu đồ.
 """
 
+import copy
 import time
-from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
-from src.model import build_baseline_models, build_mlp_model, get_backend_info
+from src.model import (
+    HAS_PYTORCH,
+    TrainingHistoryCompat,
+    build_baseline_models,
+    build_mlp_model,
+    get_backend_info,
+)
 from src.tracking import create_run, finish_run, update_progress, write_log
 from src.utils import (
     ensure_dir,
@@ -50,22 +48,206 @@ from src.visualize import (
     plot_training_vs_validation_loss,
 )
 
+if HAS_PYTORCH:
+    import torch
+    import torch.nn as nn
+    import torch.optim as optim
+    from torch.utils.data import DataLoader
+    from src.model import BostonHousingDataset
+
 ROOT_DIR = get_project_root()
 PROCESSED_DIR = ROOT_DIR / "data" / "processed"
 MODEL_DIR = ROOT_DIR / "models"
 
 
+# =============================================================================
+# BƯỚC 2 (SLIDE 7): CHOOSE A LOSS FUNCTION AND OPTIMIZER
+# =============================================================================
+if HAS_PYTORCH:
+    def build_criterion(loss_name: str = "mean_squared_error") -> nn.Module:
+        """Khởi tạo hàm mất mát (Criterion) độc lập — dễ đổi giữa MSELoss, L1Loss, SmoothL1Loss."""
+        key = str(loss_name).lower().strip()
+        if key in ("mse", "mean_squared_error"):
+            return nn.MSELoss()
+        if key in ("mae", "l1", "mean_absolute_error"):
+            return nn.L1Loss()
+        if key in ("huber", "smooth_l1"):
+            return nn.SmoothL1Loss()
+        raise ValueError(f"Hàm mất mát '{loss_name}' chưa được hỗ trợ. Chọn: mse, mae, huber.")
+
+    def build_optimizer(
+        model_parameters: Any,
+        optimizer_name: str = "adam",
+        learning_rate: float = 0.005,
+        weight_decay: float = 0.0,
+        momentum: float = 0.9,
+    ) -> optim.Optimizer:
+        """Khởi tạo bộ tối ưu (Optimizer) độc lập — dễ đổi giữa Adam, SGD, RMSprop."""
+        key = str(optimizer_name).lower().strip()
+        if key == "adam":
+            return optim.Adam(model_parameters, lr=float(learning_rate), weight_decay=float(weight_decay))
+        if key == "sgd":
+            return optim.SGD(
+                model_parameters,
+                lr=float(learning_rate),
+                momentum=float(momentum),
+                weight_decay=float(weight_decay),
+            )
+        if key == "rmsprop":
+            return optim.RMSprop(model_parameters, lr=float(learning_rate), weight_decay=float(weight_decay))
+        raise ValueError(f"Optimizer '{optimizer_name}' chưa được hỗ trợ. Chọn: adam, sgd, rmsprop.")
+
+    # =========================================================================
+    # BƯỚC 3 (SLIDE 8–9): WRITE THE TRAINING LOOP (6 BƯỚC CHUẨN PYTORCH)
+    # =========================================================================
+    def train_one_epoch(
+        model: nn.Module,
+        train_loader: DataLoader,
+        criterion: nn.Module,
+        optimizer: optim.Optimizer,
+        device: torch.device,
+    ) -> float:
+        """
+        Thực thi 1 epoch huấn luyện đúng 6 bước chuẩn PyTorch (Slide 8–9):
+          1. Move Data to Device (.to(device))
+          2. Zero Gradients (optimizer.zero_grad())
+          3. Forward Pass (outputs = model(data))
+          4. Calculate Loss (loss = criterion(outputs, labels))
+          5. Backward Pass (loss.backward())
+          6. Optimization Step (optimizer.step())
+        """
+        model.train()
+        running_loss = 0.0
+        n_batches = 0
+
+        for data, labels in train_loader:
+            # 1. Move data to device (GPU if available, otherwise CPU)
+            data = data.to(device)
+            labels = labels.to(device)
+
+            # 2. Zero gradients (important before each batch)
+            optimizer.zero_grad()
+
+            # 3. Forward pass: compute model outputs
+            outputs = model(data)
+
+            # 4. Calculate loss
+            loss = criterion(outputs, labels)
+
+            # 5. Backward pass: compute gradients
+            loss.backward()
+
+            # 6. Optimization step: update weights
+            optimizer.step()
+
+            running_loss += float(loss.item())
+            n_batches += 1
+
+        return running_loss / max(n_batches, 1)
+
+    def evaluate_pytorch_metrics(
+        model: nn.Module,
+        X: np.ndarray,
+        y: np.ndarray,
+        device: torch.device,
+    ) -> Tuple[float, float, float]:
+        """Đánh giá MSE, MAE, MAPE (%) ở chế độ suy luận (`model.eval()` + `torch.no_grad()`)."""
+        model.eval()
+        with torch.no_grad():
+            x_tensor = torch.tensor(np.asarray(X, dtype=np.float32), dtype=torch.float32, device=device)
+            y_pred = model(x_tensor).cpu().numpy().ravel()
+        y_true = np.asarray(y, dtype=np.float64).ravel()
+        err = y_true - y_pred
+        mse = float(np.mean(err ** 2))
+        mae = float(np.mean(np.abs(err)))
+        mape = float(np.mean(np.abs(err) / np.maximum(np.abs(y_true), 1e-8)) * 100.0)
+        return mse, mae, mape
+
+    def fit_pytorch_mlp(
+        model: nn.Module,
+        X_train: np.ndarray,
+        y_train: np.ndarray,
+        criterion: nn.Module,
+        optimizer: optim.Optimizer,
+        device: torch.device,
+        epochs: int = 100,
+        batch_size: int = 32,
+        validation_data: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+        early_stopping_cfg: Optional[Dict[str, Any]] = None,
+        random_state: int = 42,
+        verbose: int = 0,
+    ) -> Tuple[TrainingHistoryCompat, int]:
+        """Điều phối vòng lặp huấn luyện qua các epochs kèm DataLoader và EarlyStopping."""
+        torch.manual_seed(int(random_state))
+        dataset = BostonHousingDataset(X_train, y_train)
+        generator = torch.Generator()
+        generator.manual_seed(int(random_state))
+        train_loader = DataLoader(dataset, batch_size=int(batch_size), shuffle=True, generator=generator)
+
+        es_cfg = early_stopping_cfg or {}
+        es_enabled = bool(es_cfg.get("enabled", True)) and (validation_data is not None)
+        patience = int(es_cfg.get("patience", 15))
+        min_delta = float(es_cfg.get("min_delta", 0.001))
+        restore_best = bool(es_cfg.get("restore_best_weights", True))
+
+        history: Dict[str, List[float]] = {
+            "loss": [], "mae": [], "mape": [],
+            "val_loss": [], "val_mae": [], "val_mape": [],
+        }
+
+        best_val_loss = float("inf")
+        best_state = copy.deepcopy(model.state_dict())
+        best_epoch = 1
+        no_improve = 0
+
+        X_val = validation_data[0] if validation_data is not None else None
+        y_val = validation_data[1] if validation_data is not None else None
+
+        for epoch in range(1, int(epochs) + 1):
+            train_one_epoch(model, train_loader, criterion, optimizer, device)
+
+            tr_mse, tr_mae, tr_mape = evaluate_pytorch_metrics(model, X_train, y_train, device)
+            history["loss"].append(tr_mse)
+            history["mae"].append(tr_mae)
+            history["mape"].append(tr_mape)
+
+            if X_val is not None and y_val is not None:
+                val_mse, val_mae, val_mape = evaluate_pytorch_metrics(model, X_val, y_val, device)
+                history["val_loss"].append(val_mse)
+                history["val_mae"].append(val_mae)
+                history["val_mape"].append(val_mape)
+
+                if val_mse < best_val_loss - min_delta:
+                    best_val_loss = val_mse
+                    best_epoch = epoch
+                    best_state = copy.deepcopy(model.state_dict())
+                    no_improve = 0
+                else:
+                    no_improve += 1
+                    if es_enabled and no_improve >= patience:
+                        break
+
+            if verbose and (epoch == 1 or epoch % 10 == 0):
+                msg = f"Epoch [{epoch}/{epochs}] - Train MSE: {tr_mse:.4f}"
+                if X_val is not None:
+                    msg += f" | Val MSE: {history['val_loss'][-1]:.4f}"
+                print(msg)
+
+        if es_enabled and restore_best:
+            model.load_state_dict(best_state)
+
+        final_best_epoch = best_epoch if validation_data is not None else len(history["loss"])
+
+        if validation_data is None:
+            history.pop("val_loss")
+            history.pop("val_mae")
+            history.pop("val_mape")
+
+        return TrainingHistoryCompat(history), final_best_epoch
+
+
 def load_training_splits() -> Dict[str, Any]:
-    """
-    What: Đọc các tập dữ liệu huấn luyện và kiểm định từ `data/processed/`.
-    Why: Đảm bảo quá trình huấn luyện tách biệt hoàn toàn với bước tiền xử lý và không
-         chạm vào tập dữ liệu kiểm tra `X_test_scaled` trong khi huấn luyện.
-    Input: Không có tham số đầu vào.
-    Output:
-        - Dict[str, Any]: Từ điển chứa `X_train_scaled`, `y_train`, `X_train_sub`, `y_train_sub`,
-          `X_val_scaled`, `y_val` và `y_test` (chỉ dùng `y_test` để vẽ biểu đồ kích thước phân vùng).
-    How: Sử dụng `load_object()` đọc các tệp `.pkl` trong `data/processed/`.
-    """
+    """Đọc các tập dữ liệu huấn luyện và kiểm định từ `data/processed/`."""
     required_files = [
         "X_train_scaled.pkl",
         "y_train.pkl",
@@ -95,22 +277,7 @@ def load_training_splits() -> Dict[str, Any]:
 
 
 def main(run_id: Optional[str] = None) -> Dict[str, Any]:
-    """
-    What: Thực thi toàn bộ giai đoạn huấn luyện cho mô hình MLP Regression và 3 mô hình Baseline.
-    Why: Đáp ứng Yêu cầu 3, 4 và 6 trong `Practice exercise 4`, lưu trữ đầy đủ mô hình,
-         lịch sử huấn luyện và biểu đồ hội tụ.
-    Input:
-        - run_id (Optional[str]): Mã định danh phiên chạy hiện tại.
-    Output:
-        - Dict[str, Any]: Thông tin thời gian huấn luyện, lịch sử loss/MAE của MLP và đường dẫn các mô hình đã lưu.
-    How:
-        1. Nạp cấu hình từ `config.yaml` và cố định random seed.
-        2. Đọc các tập `X_train_sub`, `X_val_scaled`, `X_train_scaled`.
-        3. Khởi tạo và huấn luyện mô hình MLP (`epochs=100`, `batch_size=32`, `EarlyStopping`).
-        4. Lưu mô hình MLP vào `models/mlp_regression.pth` và lịch sử vào `models/mlp_training_history.csv`.
-        5. Khởi tạo và huấn luyện `Linear Regression`, `Decision Tree`, `Random Forest` trên tập Train.
-        6. Lưu các mô hình baseline (`.pkl`), vẽ biểu đồ huấn luyện và cập nhật tracking.
-    """
+    """Thực thi toàn bộ giai đoạn huấn luyện cho PyTorch MLP Regression và 3 mô hình Baseline."""
     own_run = run_id is None
     if own_run:
         run_id = create_run()
@@ -150,22 +317,48 @@ def main(run_id: Optional[str] = None) -> Dict[str, Any]:
         print(f"[INFO] Backend Baselines: {backend_info['baseline_backend']}")
 
         # ------------------------------------------------------------------
-        # 1. HUẤN LUYỆN MULTILAYER PERCEPTRON (MLP) REGRESSION
+        # 1. HUẤN LUYỆN MULTILAYER PERCEPTRON (MLP) REGRESSION (SLIDE 6–9)
         # ------------------------------------------------------------------
         input_dim = int(X_train_scaled.shape[1])
         mlp_model = build_mlp_model(input_dim=input_dim, config=config)
 
         mlp_start = time.perf_counter()
-        history_obj = mlp_model.fit(
-            X_train_sub,
-            y_train_sub,
-            epochs=epochs,
-            batch_size=batch_size,
-            validation_data=(X_val_scaled, y_val),
-            early_stopping_cfg=es_cfg,
-            verbose=0,
-        )
-        best_epoch = int(getattr(mlp_model, "best_epoch_", int(np.argmin(history_obj.history["val_loss"]) + 1)))
+        if HAS_PYTORCH and hasattr(mlp_model, "model"):
+            # Slide 7: Chọn hàm mất mát (Criterion) & bộ tối ưu (Optimizer)
+            criterion = build_criterion(mlp_cfg.get("loss", "mean_squared_error"))
+            optimizer = build_optimizer(
+                mlp_model.model.parameters(),
+                optimizer_name=mlp_cfg.get("optimizer", "adam"),
+                learning_rate=float(mlp_cfg.get("learning_rate", 0.005)),
+                weight_decay=float(mlp_cfg.get("l2_lambda", 0.0)),
+            )
+            # Slide 8–9: Chạy vòng lặp huấn luyện 6 bước chuẩn PyTorch
+            history_obj, best_epoch = fit_pytorch_mlp(
+                model=mlp_model.model,
+                X_train=X_train_sub,
+                y_train=y_train_sub,
+                criterion=criterion,
+                optimizer=optimizer,
+                device=mlp_model.device,
+                epochs=epochs,
+                batch_size=batch_size,
+                validation_data=(X_val_scaled, y_val),
+                early_stopping_cfg=es_cfg,
+                random_state=random_state,
+                verbose=0,
+            )
+            mlp_model.best_epoch_ = best_epoch
+        else:
+            history_obj = mlp_model.fit(
+                X_train_sub,
+                y_train_sub,
+                epochs=epochs,
+                batch_size=batch_size,
+                validation_data=(X_val_scaled, y_val),
+                early_stopping_cfg=es_cfg,
+                verbose=0,
+            )
+            best_epoch = int(getattr(mlp_model, "best_epoch_", int(np.argmin(history_obj.history["val_loss"]) + 1)))
 
         mlp_elapsed = round(time.perf_counter() - mlp_start, 4)
         training_times["MLP Regression"] = mlp_elapsed

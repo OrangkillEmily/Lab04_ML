@@ -1,54 +1,49 @@
-# ĐỐI CHIẾU VÀ PHÂN TÍCH CHUYÊN SÂU CÁC MÔ HÌNH HỒI QUY (`docs/Model_Comparison.md`)
+# Đối chiếu và Phân tích Chuyên sâu các Mô hình Hồi quy (`model_comparison.md`)
 
-## 1. Bảng Tổng hợp So sánh Đa tiêu chí trên Tập Kiểm tra Độc lập (`Test Set` — 102 mẫu, Run `20261119_183635_839530` — PyTorch Edition)
+Tài liệu này tổng hợp và đối chiếu toàn diện kết quả thực nghiệm phiên bản **PyTorch Edition (`Run ID: 20261128_192736_8ef00b`)** giữa 4 mô hình chính trên tập Hold-out Test, kiểm định chéo 5-Fold Cross-Validation và thử nghiệm Tuning 4 kiến trúc PyTorch MLP.
 
-| Tiêu chí Đánh giá | MLP Regression (`13-32-16-1`) | Linear Regression (OLS) | Decision Tree (`max_depth=6`) | Random Forest (`100 trees`) | Mô hình Dẫn đầu |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **Test MSE (↓)** | `13.5348` | `24.2911` | **`10.5431`** | `11.5205` | **Decision Tree** (Hold-out) |
-| **Test RMSE (↓)** | `$3.6790k` | `$4.9286k` | **`$3.2470k`** | `$3.3942k` | **Decision Tree** (Hold-out) |
-| **Test MAE (↓)** | `$2.2902k` | `$3.1891k` | `$2.5192k` | **`$2.0994k`** | **Random Forest** |
-| **Test MAPE (↓)** | `12.09%` | `16.87%` | `13.88%` | **`10.82%`** | **Random Forest** |
-| **Test $R^2$ Score (↑)** | `0.8154` (`81.54%`) | `0.6688` (`66.88%`) | **`0.8562` (`85.62%`)** | `0.8429` (`84.29%`) | **Decision Tree** (Hold-out) |
-| **5-Fold CV MSE (Mean ± Std ↓)** | **`12.4888 ± 2.7870`** | `23.4886 ± 2.0601` | `18.3829 ± 11.6161` | `12.5518 ± 1.9864` | **MLP Regression (#1 CV)** |
-| **5-Fold CV $R^2$ (Mean ± Std ↑)** | **`0.8483 ± 0.0352`** | `0.7152 ± 0.0419` | `0.7832 ± 0.1212` | `0.8459 ± 0.0395` | **MLP Regression (#1 CV)** |
-| **Mean Residual ($e = y - \hat{y}$)** | **`+0.0121`** (Ít chệch nhất) | `+0.2358` | `+0.3102` | `+0.2700` | **MLP Regression** |
-| **Tỷ lệ mẫu sai số $\le \pm\$3,000$ (↑)** | `76.47%` | `58.82%` | `68.63%` | **`81.37%`** | **Random Forest** |
-| **Log-Likelihood / AIC (↓)** | `-1036.91` / `2101.82` | `-1194.32` / `2416.64` | `-957.31` / `1942.62` | **`-859.25` / `1746.50`** | **Random Forest** |
-| **Durbin-Watson ($\approx 2.0$)** | **`2.0024`** | `2.1141` | `1.9605` | `2.0693` | **MLP Regression** |
-| **Thời gian Huấn luyện (↓)** | `6.1319s` (CUDA) | `0.0083s` | **`0.0073s`** | `0.1655s` | **Decision Tree** |
+## 1. Bảng So sánh Tổng hợp trên Tập Kiểm tra Độc lập (`Test Set` — 102 mẫu)
 
-## 2. Đối sánh Mở rộng: Tuning 4 Kiến trúc Mạng Nơ-ron Đa tầng PyTorch (`mlp_architecture_tuning.csv`)
+| Mô hình | Test MSE (↓) | Test RMSE (↓) | Test MAE (↓) | Test MAPE (↓) | Test R² (↑) | Train R² | Within ±$3k | Train Time |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **MLP Regression (PyTorch)** | 13.5348 | 3.6790 | 2.2902 | 12.09% | 0.8154 | 0.8857 | 76.47% | 6.6665s |
+| **Linear Regression (OLS)** | 24.2911 | 4.9286 | 3.1891 | 16.87% | 0.6688 | 0.7509 | 58.82% | 0.0021s |
+| **Decision Tree (`depth=6`)** | **10.5431** | **3.2470** | 2.5192 | 13.88% | **0.8562** | 0.9229 | 68.63% | 0.0038s |
+| **Random Forest (`100 trees`)** | 11.5205 | 3.3942 | **2.0994** | **10.82%** | 0.8429 | 0.9526 | **81.37%** | 0.1821s |
 
-| Kiến trúc MLP | Cấu trúc Tầng ẩn | Số tham số | Train MSE | Val MSE | Test MSE (↓) | Test RMSE (↓) | Test MAE (↓) | Test MAPE (↓) | Test $R^2$ (↑) |
+## 2. Bảng Đối chiếu 5-Fold Cross-Validation (`506` mẫu — Đánh giá Tính ổn định)
+
+| Mô hình | CV MSE (Mean ± Std) | CV RMSE | CV MAE | CV MAPE | CV R² (Mean ± Std) | Max Err (Mean / Max) | Tổng thời gian |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **MLP Regression (PyTorch)** | **12.4888 ± 2.7870** | **3.5177** | 2.4428 | 11.99% | **0.8483 ± 0.0352** | 17.68 / 24.32 | 21.6900s |
+| **Random Forest** | 12.5518 ± 1.9864 | 3.5339 | **2.3361** | **11.68%** | 0.8459 ± 0.0395 | 18.12 / 26.25 | 0.8269s |
+| **Decision Tree** | 18.3829 ± 11.6161 | 4.1529 | 2.8782 | 14.54% | 0.7832 ± 0.1212 | 15.87 / 30.73 | 0.0181s |
+| **Linear Regression** | 23.4886 ± 2.0601 | 4.8428 | 3.3885 | 17.01% | 0.7152 ± 0.0419 | 21.79 / 27.65 | 0.0058s |
+
+## 3. Đối chiếu Tuning 4 Kiến trúc PyTorch MLP (Bias–Variance Trade-off)
+
+| Kiến trúc | Hidden Units | Tham số | Train MSE | Val MSE | Test MSE | Test RMSE | Test MAE | Test MAPE | Test R² |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`MLP_Small` (Best Test)** | **`13 -> 16 -> 8 -> 1`** | **`369`** | `8.4158` | `14.6431` | **`12.4992`** | **`$3.5354k`** | **`$2.2884k`** | **`11.84%`** | **`0.8296`** |
-| **`MLP_Baseline`** | `13 -> 32 -> 16 -> 1` | `993` | `8.4487` | `15.8257` | `13.5348` | `$3.6790k` | `$2.2902k` | `12.09%` | `0.8154` |
-| **`MLP_Wide`** | `13 -> 64 -> 32 -> 1` | `3,009` | `8.3452` | `14.6707` | `13.7687` | `$3.7106k` | `$2.4422k` | `12.92%` | `0.8122` |
-| **`MLP_Deep` (Best Val)** | `13 -> 64 -> 32 -> 16 -> 1` | `3,521` | **`7.4476`** | **`12.8325`** | `13.7648` | `$3.7101k` | `$2.6371k` | `13.26%` | `0.8123` |
+| `MLP_Small` | `[16, 8]` | 369 | 8.4158 | 14.6431 | **12.4992** | **3.5354** | **2.2884** | **11.84%** | **0.8296** |
+| `MLP_Baseline` | `[32, 16]` | 993 | 8.4487 | 15.8257 | 13.5348 | 3.6790 | 2.2902 | 12.09% | 0.8154 |
+| `MLP_Wide` | `[64, 32]` | 3,009 | 8.3452 | 14.6707 | 13.7687 | 3.7106 | 2.4422 | 12.92% | 0.8122 |
+| `MLP_Deep` | `[64, 32, 16]` | 3,521 | 7.4476 | 12.8325 | 13.7648 | 3.7101 | 2.6371 | 13.26% | 0.8123 |
 
-## 3. Trực quan hóa So sánh MSE, MAE, MAPE (%) và $R^2$
+## 4. Phân tích Học thuật về Từng Mô hình
 
-### 3.1. So sánh Sai số Bình phương Trung bình (MSE)
-[../reports/figures/model_comparison_mse.png]
+1. **PyTorch MLP Regression (`BostonMLPNet`)**:
+   - Giảm **44.28% Test MSE** so với `Linear Regression` (`13.5348` vs `24.2911`) nhờ 2 tầng ẩn `ReLU` học tốt quan hệ phi tuyến.
+   - Đạt **độ chính xác trung bình cao nhất trên 5-Fold Cross-Validation (`CV R² = 0.8483 ± 0.0352`, `CV MSE = 12.4888`)** và có phần dư trung bình gần `0` nhất (`+0.0121`), `Durbin-Watson = 2.0024`.
+   - Khi thu gọn dung lượng xuống `MLP_Small` (`369` tham số), mô hình tổng quát hóa trên Test còn tốt hơn (`Test R² = 0.8296`, `Test MSE = 12.4992`), cho thấy trên bộ dữ liệu cỡ nhỏ (`506` mẫu), tăng dung lượng quá lớn (`MLP_Wide`, `MLP_Deep`) không mang lại cải thiện trên Test.
+2. **Random Forest Regression (`100` cây)**:
+   - Đạt `MAE` (`2.0994`), `MAPE` (`10.82%`) và tỷ lệ dự đoán trong `±$3k` (`81.37%`) tốt nhất trên Test, đồng thời có độ lệch chuẩn `CV MSE` thấp nhất (`± 1.9864`) với thời gian huấn luyện chỉ `0.1821s`.
+3. **Decision Tree Regression (`max_depth = 6`)**:
+   - Đạt `Test R² = 0.8562` và `Test MSE = 10.5431` tốt nhất trên phép chia Hold-out `random_state = 42`, nhưng khi đánh giá 5-Fold CV lại tụt xuống `CV R² = 0.7832 ± 0.1212` (`CV MSE = 18.3829 ± 11.6161`), chứng tỏ độ nhạy cao với cách chia dữ liệu.
+4. **Linear Regression (OLS)**:
+   - Huấn luyện nhanh nhất (`0.0021s`) và dễ giải thích trực tiếp hệ số, nhưng bị giới hạn tuyến tính (`Test R² = 0.6688`, `CV R² = 0.7152`).
 
-### 3.2. So sánh Sai số Tuyệt đối Trung bình (MAE)
-[../reports/figures/model_comparison_mae.png]
+## 5. Biểu đồ Trực quan Liên quan (`reports/figures/`)
 
-### 3.3. So sánh Sai số Phần trăm Tuyệt đối Trung bình (MAPE %)
-[../reports/figures/model_comparison_mape.png]
-
-### 3.4. So sánh Hệ số Xác định ($R^2$ Score)
-[../reports/figures/model_comparison_r2.png]
-
-## 4. Phân tích Học thuật về Hiệu năng và Thứ hạng của 4 Mô hình
-
-1. **`PyTorch MLP Regression` dẫn đầu trên 5-Fold Cross-Validation & Bài học Bias–Variance khi Tuning kiến trúc:**
-   - So với `Linear Regression`, mạng `PyTorch MLP Regression (13-32-16-1)` với điều chuẩn `weight_decay = 0.001` và `nn.Dropout(0.05)` giúp **giảm 44.28% sai số MSE** (`24.2911` $\rightarrow$ `13.5348`), hạ `MAE` từ `$3.1891k` xuống `$2.2902k`, hạ `MAPE` từ `16.87%` xuống **`12.09%`** và nâng tỷ lệ dự đoán trong biên độ $\pm\$3,000\text{ USD}$ từ `58.82%` lên **`76.47%`**.
-   - Khi đánh giá bằng **5-Fold Cross-Validation** (`506` mẫu) để loại bỏ sự phụ thuộc vào một phép chia `random_state = 42` duy nhất, **`MLP Regression` vươn lên đứng Hạng #1** với `CV R² = 0.8483 ± 0.0352` và `CV MSE = 12.4888 ± 2.7870`.
-   - Trong thực nghiệm Tuning 4 kiến trúc PyTorch MLP trên tập dữ liệu nhỏ (`323` mẫu `Train_sub`): kiến trúc gọn nhẹ **`MLP_Small (13->16->8->1, 369 params)`** đạt hiệu suất tổng quát hóa tốt nhất trên tập Test (`Test MSE = 12.4992`, `Test MAPE = 11.84%`, `Test R² = 0.8296`), trong khi **`MLP_Deep` (`3,521 params`)** tuy đạt `Train MSE` (`7.4476`) và `Val MSE` (`12.8325`) thấp nhất nhưng chỉ đạt `Test MSE = 13.7648` (`Test R² = 0.8123`), minh họa rõ sự đánh đổi **Bias–Variance** khi tăng dung lượng mạng quá mức trên tập dữ liệu kích thước vừa và nhỏ.
-2. **`Decision Tree Regression` (`max_depth = 6`):**
-   - Đạt `Test R² = 0.8562` và `Test MSE = 10.5431` tốt nhất trên tập Hold-out `102` mẫu, nhưng có `MAE` (`$2.5192k`), `MAPE` (`13.88%`) và tỷ lệ `Within ±$3k` (`68.63%`) kém hơn `MLP Regression`. Trên 5-Fold CV, `Decision Tree` có độ lệch chuẩn sai số rất lớn (`CV MSE = 18.3829 ± 11.6161`, `CV R² = 0.7832 ± 0.1212`), phản ánh nhược điểm phương sai cao của cây đơn lẻ.
-3. **`Random Forest Regression` (`100 trees`, `max_features = 'sqrt'`):**
-   - Khắc phục tốt độ bất ổn của `Decision Tree` nhờ cơ chế Bagging 100 cây với $m_{\text{try}} = \lfloor\sqrt{13}\rfloor = 3$, dẫn đầu về `Test MAE` (`$2.0994k`), `Test MAPE` (`10.82%`), tỷ lệ `Within ±$3k` (`81.37%`) và đứng sát nút Hạng #2 trên 5-Fold CV (`CV R² = 0.8459 ± 0.0395`, `CV MSE = 12.5518 ± 1.9864`).
-4. **`Linear Regression` (OLS):**
-   - Đứng cuối bảng trên mọi thước đo (`Test R² = 0.6688`, `CV R² = 0.7152`) do hiện tượng **Underfitting** khi ép siêu phẳng tuyến tính lên dữ liệu giá nhà có nhiều quan hệ phi tuyến.
+- `model_comparison_mse.png`, `model_comparison_mae.png`, `model_comparison_mape.png`, `model_comparison_r2.png`.
+- `actual_vs_predicted_all.png`, `residual_plot_all.png`, `residual_distribution_all.png`.
+- `kfold_cv_comparison.png`, `mlp_architecture_tuning.png`, `training_time_comparison.png`.

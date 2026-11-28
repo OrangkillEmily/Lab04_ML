@@ -1,55 +1,54 @@
-# Feature Engineering Phase — Chuẩn hóa & Trích xuất Đặc trưng (`docs/Feature_Engineering_Phase.md`)
+# Feature Engineering Phase — Phân tích & Chuẩn hóa Đặc trưng
 
-## 1. Purpose — Mục đích
+## 1. Purpose
 
-Giai đoạn **Feature Engineering** giải quyết bài toán chênh lệch thang đo giữa `13` biến đầu vào của Boston Housing (ví dụ `NOX` $\in [0.385, 0.871]$ trong khi `TAX` $\in [187, 711]$ và `B` $\in [0.32, 396.90]$) bằng chuẩn hóa **Z-Score (`StandardScaler`)**, đồng thời phân tích vai trò trích xuất đặc trưng phi tuyến của các tầng ẩn `ReLU` trong **PyTorch `BostonMLPNet`** so với trọng số tuyến tính `OLS` và mức độ quan trọng đặc trưng (`feature_importances_`) của mô hình cây.
+Đảm bảo tập đặc trưng đầu vào (`13` biến) phù hợp tối ưu cho quá trình lan truyền thuận/ngược của mạng **PyTorch MLP (`BostonMLPNet`)** và các mô hình đối chiếu:
+- Đưa toàn bộ 13 đặc trưng vốn có biên độ chênh lệch lớn (ví dụ `CHAS` thuộc `{0, 1}` trong khi `TAX` lên đến `711` và `B` đến `396.9`) về cùng thang đo chuẩn hóa Z-Score (`mean = 0, std = 1`).
+- Phân tích mức độ ảnh hưởng và tính phi tuyến của các đặc trưng trọng yếu (`LSTAT`, `RM`, `DIS`, `PTRATIO`, `NOX`) để lý giải vì sao kiến trúc mạng nơ-ron đa tầng với hàm kích hoạt `ReLU` tự động học được biểu diễn phi tuyến mà không cần tạo thủ công đặc trưng đa thức.
 
-## 2. Input — Output
+## 2. Input-Output
 
 ### Input
-
-| Thành phần | Mô tả |
-|---|---|
-| `13` biến đặc trưng gốc | `CRIM`, `ZN`, `INDUS`, `CHAS`, `NOX`, `RM`, `AGE`, `DIS`, `RAD`, `TAX`, `PTRATIO`, `B`, `LSTAT` |
-| `models/standard_scaler.pkl` | Tham số $\mu_{\text{train}}$ và $\sigma_{\text{train}}$ học từ `404` mẫu `Train` |
+- Ma trận đặc trưng gốc `X_raw` `(506, 13)` từ `data/raw/boston_housing.csv`.
+- Kết quả phân tích tương quan Pearson (`reports/metrics/eda_correlation_matrix.csv`) và kiểm toán ngoại lai (`reports/metrics/eda_outlier_analysis.csv`).
 
 ### Output
+- Ma trận đặc trưng đã chuẩn hóa Z-Score: `X_train_scaled` `(404, 13)`, `X_train_sub` `(323, 13)`, `X_val_scaled` `(81, 13)`, `X_test_scaled` `(102, 13)`.
+- Danh sách tên đặc trưng có thứ tự cố định: `data/processed/feature_names.pkl`.
+- Bộ biến đổi lưu trữ: `models/standard_scaler.pkl` và `data/processed/scaler_statistics.json`.
+- Bảng mức độ quan trọng đặc trưng học được bởi mô hình (`coef_` của Linear Regression, `feature_importances_` của Decision Tree và Random Forest).
 
-| Thành phần | Mô tả |
-|---|---|
-| Ma trận đặc trưng chuẩn hóa | `X_train_scaled` `(404, 13)`, `X_train_sub` `(323, 13)`, `X_val_scaled` `(81, 13)`, `X_test_scaled` `(102, 13)` |
-| Biểu diễn ẩn phi tuyến (`BostonMLPNet`) | Không gian ẩn `32` chiều (`hidden_layer_1`) và `16` chiều (`hidden_layer_2`) học tự động qua `ReLU` |
-| Bảng xếp hạng đặc trưng | Hệ số `coef_` (`Linear Regression`) và `feature_importances_` (`Decision Tree`, `Random Forest`) |
+## 3. How to do
 
-## 3. How to do — Quy trình thực hiện
+1. **Giữ nguyên toàn bộ 13 đặc trưng chuẩn bài toán**: Không loại bỏ đặc trưng nào nhằm giữ tính đối chiếu trực tiếp với đề bài Lab 04 và bộ dữ liệu chuẩn Boston Housing.
+2. **Chuẩn hóa Z-Score (`StandardScaler`)**:
+   - Giải quyết vấn đề chênh lệch đơn vị đo giữa 13 biến, giúp bề mặt hàm mất mát `MSE` trở nên cân đối hơn để `Adam (lr=0.005)` hội tụ nhanh và ổn định.
+   - Tránh hiện tượng gradient bùng nổ hoặc suy giảm ở tầng ẩn đầu tiên `nn.Linear(13, 32)`.
+3. **Trích xuất đặc trưng phi tuyến tự động bằng 2 tầng ẩn `ReLU`**:
+   - Thay vì tạo đặc trưng tương tác thủ công (`LSTAT²`, `RM × LSTAT`), mạng `BostonMLPNet` tự học `32` tổ hợp phi tuyến ở tầng ẩn 1 và `16` biểu diễn bậc cao ở tầng ẩn 2.
+4. **Kiểm chứng vai trò đặc trưng hậu huấn luyện**:
+   - Đối chiếu thứ hạng trọng số tuyệt đối `|w_i|` từ `Linear Regression` và `feature_importances_` từ `Decision Tree` / `Random Forest`.
 
-```text
-  13 Raw Features (Mixed Scales: NOX ~0.55 vs TAX ~404)
-                        |
-                        v
-    [1] Z-Score Standardization (Zero-mean, Unit-variance):
-        x_scaled = (x - mu_train) / sigma_train
-                        |
-        +---------------+---------------+
-        |                               |
-        v                               v
-  [2a] PyTorch MLP Hidden Layers   [2b] Tree / Linear Feature Weighting
-  Linear(13->32, ReLU) -> (32->16)  OLS coef_ & CART Impurity Reduction
-```
+## 4. Evaluation metrics
 
-- **Lý do không xóa hay cắt biến ngoại lai**: Giữ nguyên toàn bộ `13` đặc trưng và `506` bản ghi để bảo toàn tín hiệu của phân khúc nhà cao cấp (`MEDV = 50.0`) và đảm bảo so sánh công bằng giữa các mô hình.
+- **Thống kê chuẩn hóa Z-Score trên tập Train (`404` mẫu)**:
+  - Toàn bộ 13 đặc trưng đạt `Train_Scaled_Mean = 0.0000` và `Train_Scaled_Std = 1.0000`.
+  - Ví dụ tham số gốc trên Train: `CRIM (μ=3.6091, σ=8.8641)`, `RM (μ=6.3159, σ=0.7086)`, `AGE (μ=68.5564, σ=27.9603)`, `DIS (μ=3.8082, σ=2.1286)`.
+- **Xếp hạng tầm quan trọng đặc trưng theo 3 góc nhìn**:
 
-## 4. Evaluation metrics — Đánh giá Tầm quan trọng Đặc trưng (`lab04.ipynb` Cell 23, 37, 40, 43)
+| Đặc trưng | Tương quan Pearson với `MEDV` | Trọng số `Linear Regression` (`w_i`) | Importance `Decision Tree` | Importance `Random Forest` |
+| :--- | :---: | :---: | :---: | :---: |
+| `RM` | `+0.6954` | `+3.1452` | `0.6278` | `0.2955` |
+| `LSTAT` | `-0.7377` | `-3.6117` | `0.1957` | `0.2324` |
+| `DIS` | `+0.2499` | `-3.0819` | `0.0680` | `0.0588` |
+| `NOX` | `-0.4273` | `-2.0223` | `0.0058` | `0.0888` |
+| `PTRATIO` | `-0.5078` | `-2.0378` | `0.0159` | `0.0673` |
+| `CRIM` | `-0.3883` | `-1.0021` | `0.0574` | `0.0658` |
 
-- **Hiệu quả chuẩn hóa `StandardScaler`**: Đưa toàn bộ `13` đặc trưng tập `Train` về `Mean = 0.0000`, `Std = 1.0000`, giúp bộ tối ưu `Adam (lr=0.005)` hội tụ nhanh ngay từ 5 epoch đầu (`Train MSE` giảm từ `511.15` xuống `54.62`).
-- **Xếp hạng đặc trưng có tác động mạnh nhất**:
-  - **Linear Regression (`|coef_|`)**: `LSTAT` (`-3.6117`), `RM` (`+3.1452`), `DIS` (`-3.0819`), `RAD` (`+2.2514`), `PTRATIO` (`-2.0378`).
-  - **Decision Tree (`feature_importances_`)**: `RM` (`0.6278` — `62.78%`) và `LSTAT` (`0.1957` — `19.57%`) chiếm tổng cộng **`82.35%`**.
-  - **Random Forest (`feature_importances_`)**: `RM` (`0.2955`), `LSTAT` (`0.2324`), `NOX` (`0.0888`), `INDUS` (`0.0754`), `PTRATIO` (`0.0673`).
+- Hai đặc trưng `RM` và `LSTAT` nhất quán đứng đầu trên cả phân tích tương quan lẫn các mô hình hồi quy.
 
-## 5. Used data — Dữ liệu sử dụng
+## 5. Used data
 
-| Dữ liệu | Kích thước | Vai trò |
-|---|---|---|
-| `data/processed/X_train_scaled.pkl` | `(404, 13)` | Tính $\mu_{\text{train}}, \sigma_{\text{train}}$ và phân tích trọng số đặc trưng |
-| `data/processed/X_test_scaled.pkl` | `(102, 13)` | Kiểm tra phân phối đặc trưng sau biến đổi (`Test_Scaled_Mean` quanh `0`) |
+- **13 đặc trưng đầu vào**: `CRIM`, `ZN`, `INDUS`, `CHAS`, `NOX`, `RM`, `AGE`, `DIS`, `RAD`, `TAX`, `PTRATIO`, `B`, `LSTAT`.
+- **1 biến mục tiêu**: `MEDV` (giữ nguyên thang đo gốc `$1,000 USD`, không chuẩn hóa `y` để các chỉ số `RMSE`, `MAE` đọc trực tiếp theo đơn vị nghìn USD).
+- **Quy mô**: Fit bộ biến đổi trên `404` mẫu `Train`, áp dụng trên `102` mẫu `Test`.

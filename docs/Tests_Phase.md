@@ -1,61 +1,40 @@
-# Tests Phase — Kiểm thử Tự động & Đảm bảo Chất lượng (`docs/Tests_Phase.md`)
+# Tests Phase — Kiểm thử Đơn vị Tự động (`tests/test_lab04.py`)
 
-## 1. Purpose — Mục đích
+## 1. Purpose
 
-Giai đoạn **Automated Testing & QA** (`tests/test_lab04.py`) cung cấp bộ **`8` bài kiểm thử đơn vị (Unit Tests)** chạy bằng `pytest` nhằm kiểm chứng tự động tính đúng đắn của toàn bộ hệ thống: từ nạp dữ liệu, chống rò rỉ dữ liệu (`StandardScaler`), cấu trúc và khả năng hội tụ của **PyTorch MLP (`BostonMLPNet`)** lẫn fallback `NumPySequentialMLP`, đối chiếu 3 mô hình Baseline với `scikit-learn`, đến giao diện hàm `5-Fold CV` và `Model Summary`.
+Đảm bảo chất lượng phần mềm và tính chính xác toán học của toàn bộ pipeline LAB04 thông qua bộ kiểm thử đơn vị tự động (**Unit Tests — tiêu chí nghiệm thu AC13**). Kiểm thử giúp phát hiện sớm các lỗi nghiêm trọng như rò rỉ dữ liệu, sai kích thước tensor PyTorch, sai công thức chỉ số hồi quy hoặc lỗi khi chạy K-Fold và điều chuẩn.
 
-## 2. Input — Output
+## 2. Input-Output
 
 ### Input
-
-| Thành phần | Mô tả |
-|---|---|
-| `tests/test_lab04.py` | Tệp kịch bản kiểm thử gồm `8` unit tests |
-| `config.yaml` & `src/*.py` | Cấu hình trung tâm và các mô-đun mã nguồn cần kiểm định |
-| `data/raw/boston_housing.csv` | Bộ dữ liệu chuẩn phục vụ kiểm thử tích hợp |
+- Bộ kịch bản kiểm thử: `tests/test_lab04.py` (`8` test cases).
+- Các module mã nguồn trong `src/` (`data_loader.py`, `preprocess.py`, `model.py`, `evaluate.py`, `model_summary.py`, `utils.py`).
+- Dữ liệu chuẩn `data/raw/boston_housing.csv` và tệp cấu hình `config.yaml`.
 
 ### Output
+- Báo cáo kết quả kiểm thử trên dòng lệnh `pytest` (`8/8 PASSED`).
+- Minh chứng nghiệm thu cho tiêu chí **AC13** trong báo cáo `LAB_04_REPORT.html` / `LAB_04_REPORT.pdf`.
 
-| Thành phần | Mô tả |
-|---|---|
-| Kết quả thực thi `pytest -v tests/test_lab04.py` | Trạng thái `PASSED` (`8/8` tests đạt yêu cầu) |
-| Xác nhận giao diện tương thích | Đảm bảo `run_kfold_and_architecture_tuning(config)` luôn trả về đúng bộ 3 giá trị `(cv_df, arch_df, ascii_block)` |
+## 3. How to do
 
-## 3. How to do — Quy trình thực hiện
+1. Kích hoạt môi trường ảo `.venv` đã cài đặt `pytest` và `torch`.
+2. Chạy toàn bộ bộ kiểm thử bằng lệnh:
+   ```bash
+   pytest tests/test_lab04.py -v
+   ```
+3. Các nhóm kiểm thử chính được xác thực trong `tests/test_lab04.py`:
+   - **Toàn vẹn dữ liệu (`data_loader`)**: Xác nhận bộ dữ liệu có đúng `506 × 14`, đủ 13 đặc trưng + `MEDV`, `0` missing values, `0` duplicates.
+   - **Chống rò rỉ dữ liệu (`preprocess`)**: Xác nhận `StandardScaler` chỉ `fit` trên `404` mẫu Train (`leakage_free_verified == True`).
+   - **Kiến trúc & Lan truyền PyTorch (`model`)**: Xác nhận `BostonMLPNet` có đúng `993` tham số, kích thước đầu ra `(batch, 1)`, hoạt động đúng cả Forward Pass và Backpropagation.
+   - **Điều chuẩn & K-Fold**: Xác nhận `weight_decay` (L2), `nn.Dropout(0.05)`, cơ chế `EarlyStopping` và 5-Fold Cross-Validation không rò rỉ dữ liệu.
+   - **Chỉ số đánh giá (`evaluate`)**: Xác nhận công thức `MSE`, `RMSE = sqrt(MSE)`, `MAE`, `MAPE (%)` và `R²` chính xác.
 
-```text
-  Run CLI: pytest -v tests/test_lab04.py
-                      |
-                      v
-  [1] Data & Leakage Tests:
-      Verify (506, 14), 0 missing, StandardScaler fit ONLY on Train (404)
-                      |
-                      v
-  [2] Model & Compatibility Tests:
-      Verify BostonMLPNet (993 params), forward/backward, .pth save/load
-      Verify Linear / Decision Tree / Random Forest behavior
-                      |
-                      v
-  [3] Evaluation, CV & Summary Interface Tests:
-      Verify compute_regression_metrics (MSE, RMSE, MAE, MAPE, R2, Max_Error)
-      Verify run_kfold_and_architecture_tuning() & model_summary outputs
-                      |
-                      v
-              Result: 8 / 8 PASSED
-```
+## 4. Evaluation metrics
 
-## 4. Evaluation metrics — Chỉ số Nghiệm thu Kiểm thử (`lab04.ipynb` Cell 0 & Cell 65)
+- **Tổng số bài kiểm thử**: `8` test cases.
+- **Kết quả thực nghiệm**: **`8 / 8 PASSED` (100% thành công)**.
+- **Trạng thái tiêu chí AC13**: **PASS** (được ghi nhận chính thức trong `LAB_04_REPORT.pdf` và `notebooks/lab04.ipynb`).
 
-- **Tỷ lệ vượt qua kiểm thử (Pass Rate)**: **`8 / 8` Unit Tests (`100% PASSED`)**.
-- **Các tiêu chí kiểm định bắt buộc**:
-  - **Data Integrity**: `df.shape == (506, 14)`, không có `NaN` hoặc dòng trùng lặp.
-  - **Anti-Data-Leakage**: `scaler.n_samples_seen_ == 404`, `Mean(X_train_scaled) ≈ 0`, `Std(X_train_scaled) ≈ 1`.
-  - **MLP Parameter & Convergence**: Kiến trúc chuẩn `13 -> 32 -> 16 -> 1` có đúng `993` tham số trainable (`448 + 528 + 17`), loss giảm qua các epoch.
-  - **Metric Consistency**: Hàm `compute_regression_metrics` tính đúng cả `MSE`, `RMSE`, `MAE`, `MAPE (%)`, `R²` và `Max_Error`.
+## 5. Used data
 
-## 5. Used data — Dữ liệu sử dụng
-
-| Dữ liệu | Nguồn | Mục đích trong kiểm thử |
-|---|---|---|
-| `data/raw/boston_housing.csv` | Dữ liệu thực (`506 × 14`) | Kiểm thử tải dữ liệu, tách tập và chạy thử `K-Fold CV` |
-| Dữ liệu tổng hợp (`synthetic arrays`) | Sinh ngẫu nhiên với `seed = 42` | Kiểm thử đơn vị nhanh cho `NumPySequentialMLP`, `StandardScaler` và `compute_regression_metrics` |
+- `data/raw/boston_housing.csv` (`506 × 14`) và dữ liệu giả lập kiểm thử nội bộ (synthetic tensors/arrays) để kiểm tra độc lập các hàm toán học trong `src/`.

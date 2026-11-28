@@ -1,100 +1,156 @@
-# LAB04 — MULTILAYER PERCEPTRON REGRESSION: DỰ ĐOÁN GIÁ NHÀ (HOUSE PRICE PREDICTION)
+# LAB04 — MULTILAYER PERCEPTRON REGRESSION: DỰ ĐOÁN GIÁ NHÀ (PYTORCH EDITION)
 
-Dự án thực hành **Machine Learning — Practice Exercise 4 (Chapter 5: Introduction to Artificial Neural Networks)**, xây dựng hệ thống dự đoán giá nhà trung vị (`MEDV`, đơn vị `$1,000 USD`) bằng mạng nơ-ron đa tầng **PyTorch Multilayer Perceptron (BostonMLPNet)** chạy tăng tốc **GPU CUDA / CPU**, đồng thời đối chiếu toàn diện với 3 mô hình học máy truyền thống (**Linear Regression**, **Decision Tree Regression**, **Random Forest Regression**) qua **Hold-out Test**, **5-Fold Cross-Validation** và **Architecture Tuning**.
+Dự án thực hành **Machine Learning — Practice Exercise 4 (Chapter 5: Artificial Neural Networks)** tại **Trường Đại học Giao thông Vận tải TP.HCM (UTH)**. Hệ thống xây dựng mô hình dự đoán giá nhà trung vị (`MEDV`, đơn vị `$1,000 USD`) bằng mạng nơ-ron đa tầng **PyTorch Multilayer Perceptron (`BostonMLPNet`)** và đối sánh toàn diện với 3 mô hình học máy cổ điển (**Linear Regression**, **Decision Tree Regression**, **Random Forest Regression**) trên cùng bộ dữ liệu chuẩn **Boston Housing Dataset**.
 
----
+## 1. Tổng quan Dự án & Phát biểu Bài toán
 
-## 1. Tổng quan Dự án & Phát biểu Bài toán (Project Overview & Problem Statement)
-
-- **Bài toán**: Hồi quy giám sát (*Supervised Regression*) — Dự đoán giá trị nhà trung vị `MEDV` từ `13` đặc trưng kinh tế - xã hội, quy hoạch đô thị, môi trường và cấu trúc nhà ở tại vùng đô thị Boston (`506` mẫu).
+- **Bài toán**: Hồi quy giám sát (*Supervised Regression*) — Dự đoán giá trị nhà trung vị `MEDV` từ 13 đặc trưng kinh tế - xã hội, quy hoạch đô thị, môi trường và cấu trúc nhà ở tại vùng đô thị Boston.
+- **Phiên bản hiện tại**: `1.1.0` — **PyTorch Edition** (`torch.nn.Module | CUDA/CPU`), Run ID chuẩn đồng bộ: `20261128_192736_8ef00b` (`28/11/2026`).
 - **Mục tiêu cốt lõi**:
-  1. Thiết kế quy trình tiền xử lý chuẩn hóa Z-score (`StandardScaler`) tuân thủ nghiêm ngặt nguyên tắc **Chống Rò rỉ Dữ liệu (Anti-Data-Leakage — `leakage_free_verified = True`)** và cố định hạt giống ngẫu nhiên (`seed = 42` cho `random`, `NumPy`, `PyTorch`).
-  2. Xây dựng và huấn luyện mạng **PyTorch MLP Regression** (`BostonHousingDataset`, `DataLoader(batch_size=32, shuffle=True)`, `BostonMLPNet`: `Linear(13,32) -> ReLU -> Dropout(0.05) -> Linear(32,16) -> ReLU -> Dropout(0.05) -> Linear(16,1)`) với `nn.MSELoss()`, `torch.optim.Adam(lr=0.005, weight_decay=0.001)` và `EarlyStopping(patience=15)`.
-  3. Đánh giá và so sánh khách quan với `Linear Regression`, `Decision Tree` và `Random Forest` trên tập `Test` (`102` mẫu) và **5-Fold Cross-Validation** (`506` mẫu) theo bộ **5 chỉ số**: **MSE**, **RMSE**, **MAE**, **MAPE (%)** và **$R^2$**, kèm `Max_Error` và thời gian huấn luyện.
-  4. Khảo sát đánh đổi **Bias–Variance** qua 4 kiến trúc MLP (`MLP_Small`, `MLP_Baseline`, `MLP_Wide`, `MLP_Deep`), trích xuất báo cáo thống kê **`Model Summary`** chuẩn `statsmodels` (`AIC`, `BIC`, `Log-Likelihood`, `F-statistic`, `Durbin-Watson`, `Jarque-Bera`) và kiểm thử tự động `8/8` unit tests (`pytest`).
+  1. Thiết kế quy trình tiền xử lý dữ liệu chuẩn hóa Z-Score (`StandardScaler`) tuân thủ nghiêm ngặt nguyên tắc **Chống Rò rỉ Dữ liệu (Anti-Data-Leakage — Rule 7)** kèm kiểm toán tự động (`leakage_free_verified = True`).
+  2. Xây dựng và huấn luyện mạng **PyTorch MLP Regression** (`BostonHousingDataset` → `DataLoader` → `BostonMLPNet(nn.Module)`: `13 → 32 (ReLU) → Dropout(0.05) → 16 (ReLU) → Dropout(0.05) → 1 (Linear)`, `993` tham số) với `nn.MSELoss`, `torch.optim.Adam(lr=0.005, weight_decay=0.001)` và `EarlyStopping`, lưu trọng số chuẩn `.pth`.
+  3. Đối chiếu công bằng với 3 mô hình truyền thống (`Linear Regression`, `Decision Tree`, `Random Forest`) trên tập Hold-out `Test` (`102` mẫu) theo bộ **5 chỉ số Chương 5**: **MSE**, **RMSE**, **MAE**, **MAPE (%)** và **R-squared (R²)**.
+  4. Kiểm chứng độ ổn định tổng quát bằng **5-Fold Cross-Validation** (fit `StandardScaler` độc lập trong từng Fold), khảo sát **4 kiến trúc MLP** (`Small`, `Baseline`, `Wide`, `Deep`), trích xuất chẩn đoán thống kê **`Model Summary`** chuẩn `statsmodels` cho 7 mô hình và xác thực `8/8` bài kiểm thử đơn vị (`pytest`).
 
----
-## 2. Bộ dữ liệu (Dataset Description & Strategy)
+## 2. Bộ dữ liệu & Chiến lược Phân chia
 
-Dự án sử dụng bộ dữ liệu **Boston Housing Dataset** (Harrison & Rubinfeld, 1978) gồm **506 mẫu** và **14 cột** (`13` đặc trưng đầu vào `X` và `1` biến mục tiêu `y = MEDV`):
-- **Lưu ý kỹ thuật về `load_boston()`**: Từ `scikit-learn >= 1.2`, hàm `load_boston()` đã bị gỡ bỏ. Module `src/data_loader.py` đọc trực tiếp tệp gốc `data/raw/boston_housing.csv`.
-- **Đặc điểm dữ liệu & Kiểm toán Ngoại lai**:
-  - Số mẫu: `506` | Số đặc trưng: `13` (`CRIM`, `ZN`, `INDUS`, `CHAS`, `NOX`, `RM`, `AGE`, `DIS`, `RAD`, `TAX`, `PTRATIO`, `B`, `LSTAT`) | Biến mục tiêu: `MEDV` (`Mean = $22.53k`, `Std = $9.20k`, `Median = $21.20k`, `Min = $5.00k`, `Max = $50.00k` với `16` mẫu chạm ngưỡng trần `$50k`).
-  - Giá trị thiếu (`Missing values`): `0` | Bản ghi trùng lặp (`Duplicates`): `0`.
-  - Tương quan mạnh nhất với `MEDV`: `LSTAT` ($r = -0.7377$) và `RM` ($r = +0.6954$).
-- **Phân chia dữ liệu chống rò rỉ**:
-  - **Train tổng (79.84%)**: `404` mẫu (`StandardScaler` chỉ `fit` trên tập này).
-  - **Train_sub cho MLP (63.83%)**: `323` mẫu (cập nhật trọng số qua `DataLoader`).
-  - **Validation cho MLP (16.01%)**: `81` mẫu (giám sát `val_loss`, `val_mae`, `val_mape` và `EarlyStopping`).
-  - **Test Hold-out (20.16%)**: `102` mẫu (tách biệt hoàn toàn cho đánh giá cuối cùng).
+Dự án sử dụng **Boston Housing Dataset** (Harrison & Rubinfeld, 1978) nạp trực tiếp từ tệp cục bộ `data/raw/boston_housing.csv` (không gọi `sklearn.datasets.load_boston()` đã bị gỡ bỏ từ `scikit-learn >= 1.2`).
 
----
+- **Quy mô & Chất lượng**: `506` mẫu × `14` cột (`13` đặc trưng đầu vào `X` + `1` biến mục tiêu `MEDV`), `0` giá trị thiếu, `0` bản ghi trùng lặp.
+- **Thống kê biến mục tiêu `MEDV`**: Trung bình `$22.53k` (`22.5328`), Độ lệch chuẩn `$9.20k` (`9.1971`), Trung vị `$21.20k` (`21.2000`), Min `$5.00k`, Max `$50.00k`, Skewness `+1.1081`, có `16` mẫu chạm ngưỡng trần kiểm duyệt `$50,000 USD`.
+- **Tương quan nổi bật với `MEDV`**: Tương quan âm mạnh nhất là `LSTAT` (`r = -0.7377`), `PTRATIO` (`r = -0.5078`), `INDUS` (`r = -0.4837`); tương quan dương mạnh nhất là `RM` (`r = +0.6954`), `ZN` (`r = +0.3604`), `B` (`r = +0.3335`).
+- **Kiểm toán ngoại lai**: Thực hiện bằng phương pháp IQR và `|Z| > 3` (lưu tại `reports/metrics/eda_outlier_analysis.csv`), giữ nguyên dữ liệu gốc để không làm méo phân phối thực tế.
 
-## 3. Kiến trúc Thư mục Dự án (Project Architecture)
+| Phân vùng (Split) | Số mẫu | Tỷ lệ (%) | Vai trò |
+| :--- | :---: | :---: | :--- |
+| **Train tổng** | 404 | 79.84% | Fit `StandardScaler` duy nhất tại đây & huấn luyện 3 Baseline |
+| ├── **Train_sub** | 323 | 63.83% | Cập nhật trọng số PyTorch MLP theo từng mini-batch (`batch_size = 32`) |
+| └── **Validation** | 81 | 16.01% | Theo dõi `val_loss`, `val_mae`, `val_mape` và kích hoạt `EarlyStopping` |
+| **Test (Hold-out)** | 102 | 20.16% | Khóa kín cho đến bước đánh giá cuối cùng |
+
+## 3. Kiến trúc Thư mục Dự án
 
 ```text
-LAB04_MLP_Regression/
-├── config.yaml                        # Cấu hình trung tâm (data, scaler, MLP + L2/Dropout, baselines, tuning_and_cv)
-├── run_lab04.py                       # Script CLI điều phối thực thi toàn trình 1 lệnh duy nhất
-├── render_report.py                   # Script kết xuất báo cáo HTML tương tác tự chứa (Base64 embedded)
-├── requirements.txt                   # Danh mục thư viện phụ thuộc (numpy, pandas, matplotlib, scikit-learn, tensorflow, pytest)
+ML-04/
+├── README.md                          # Tổng quan dự án, hướng dẫn chạy và bảng kết quả thực nghiệm
+├── config.yaml                        # Cấu hình trung tâm (Dataset, Scaler, PyTorch MLP, Baselines, Paths)
+├── requirements.txt                   # Danh sách thư viện Python (PyTorch, scikit-learn, pytest, ...)
+├── run_lab04.py                       # Entry point chạy tự động toàn bộ Pipeline 6 bước
+├── render_report.py                   # Script xuất báo cáo HTML tương tác & PDF giao diện UTH
+├── .gitignore                         # Cấu hình loại trừ môi trường ảo và cache
 │
 ├── data/
-│   ├── raw/boston_housing.csv         # Bộ dữ liệu gốc Boston Housing (506 mẫu × 14 cột, 100% offline)
-│   └── processed/                     # X_train_scaled (404), X_train_sub (323), X_val (81), X_test (102), scaler_statistics.json
+│   ├── raw/boston_housing.csv         # Bộ dữ liệu gốc 506 mẫu x 14 cột
+│   └── processed/                     # Tập Train/Val/Test đã chuẩn hóa (.pkl) & scaler_statistics.json
 │
-├── src/
-│   ├── utils.py                       # Tiện ích nạp YAML, cố định random seed (42), đọc/ghi JSON & Pickle
-│   ├── tracking.py                    # Quản lý Run_ID, ghi nhật ký logs/ và tiến độ progress_results/
-│   ├── data_loader.py                 # Đọc trực tiếp boston_housing.csv và kiểm định toàn vẹn 14 cột
-│   ├── eda.py                         # Thống kê mô tả, tương quan Pearson, kiểm toán Outlier IQR/Z-Score & 4 biểu đồ EDA
-│   ├── preprocess.py                  # Chia Train/Val/Test và chuẩn hóa StandardScaler chống Data Leakage
-│   ├── model.py                       # Khởi tạo MLP Regression (L2 + Dropout) & 3 Baselines (RF max_features='sqrt')
-│   ├── train.py                       # Huấn luyện MLP (EarlyStopping) và Linear, Decision Tree, Random Forest
-│   ├── evaluate.py                    # Tính toán MSE, RMSE, MAE, MAPE (%), R² và kích hoạt model_summary
-│   ├── model_summary.py               # Trích xuất Model Summary (AIC, BIC, LogL, DW, JB), 5-Fold CV & MLP Architecture Tuning
-│   ├── visualize.py                   # Xuất 16 biểu đồ Dual-Storage vào reports/figures/ và reports/figures/<run_id>/
-│   ├── report.py                      # Tự động sinh báo cáo Markdown đồng bộ với render_report.py
-│   └── pipeline.py                    # Master pipeline kết nối 6 bước thực nghiệm tuần tự (gọi finish_run đúng 1 lần)
-│
-├── tests/
-│   └── test_lab04.py                  # Bộ 8 Unit Tests tự động kiểm định toàn diện pipeline (pytest / unittest)
+├── docs/                              # Tài liệu kỹ thuật theo từng Phase, từng mô hình và hướng dẫn
+│   ├── LAB_04_DESCRIPTION.md          # Mô tả đề bài, cơ sở lý thuyết Chương 5 & AC01–AC14
+│   ├── EXECUTION_GUIDE.md             # Hướng dẫn cài đặt và chạy từng bước
+│   ├── FILE_GUIDE.md                  # Giải thích kiến trúc toàn bộ tệp tin (5W1H)
+│   ├── Eda_Phase.md                   # Pha 1: Phân tích khám phá & kiểm toán ngoại lai
+│   ├── Preprocessing_Phase.md         # Pha 2: Chia tập & chuẩn hóa Z-Score chống rò rỉ
+│   ├── Feature_Engineering_Phase.md   # Pha 3: Phân tích tương quan & chuẩn hóa đặc trưng
+│   ├── Training_Phase.md              # Pha 4: Huấn luyện PyTorch MLP & 3 Baseline
+│   ├── Evaluation_Phase.md            # Pha 5: Đánh giá 5 chỉ số, 5-Fold CV & Tuning MLP
+│   ├── Inference_Phase.md             # Pha 6: Nạp lại Scaler + .pth và suy luận mẫu thực tế
+│   ├── Tests_Phase.md                 # Pha 7: Kiểm thử đơn vị tự động (pytest — 8/8 PASS)
+│   ├── MLP_Regression.md              # Chi tiết kiến trúc & kết quả PyTorch BostonMLPNet
+│   ├── LinearRegression.md            # Chi tiết mô hình đối chứng Linear Regression (OLS)
+│   ├── DecisionTreeRegression.md      # Chi tiết mô hình đối chứng Decision Tree Regressor
+│   ├── RandomForestRegression.md      # Chi tiết mô hình đối chứng Random Forest Regressor
+│   ├── model_comparison.md            # Đối chiếu chuyên sâu 4 mô hình & 4 kiến trúc MLP
+│   ├── Model_Summary.md               # Bảng chẩn đoán thống kê chuẩn statsmodels (tự động sinh)
+│   └── experiment_logs.csv            # Nhật ký lịch sử các lần chạy thực nghiệm (tự động sinh)
 │
 ├── notebooks/
-│   └── lab04.ipynb                    # Jupyter Notebook thực hành từng bước (đồng bộ 100% với kết quả thực nghiệm)
+│   └── lab04.ipynb                    # Notebook thực nghiệm tương tác 21 phần (66 cells, đã chạy sẵn)
 │
-├── docs/
-│   ├── LAB_04_REPORT.md               # Báo cáo kỹ thuật tổng hợp chuẩn học thuật UTH
-│   ├── LAB_04_DESCRIPTION.md          # Đặc tả đề bài, kiến trúc hệ thống và 14 tiêu chí nghiệm thu AC01-AC14
-│   ├── EXECUTION_GUIDE.md             # Hướng dẫn cài đặt, chạy pipeline, chạy pytest và mở báo cáo từng bước
-│   ├── FILE_GUIDE.md                  # Giải thích chi tiết kiến trúc từng tệp theo khung 5W1H & Code Walkthrough
-│   ├── Eda_Phase.md                   # Tài liệu giai đoạn EDA & Kiểm toán ngoại lai (5 mục chuẩn)
-│   ├── Preprocessing_Phase.md         # Tài liệu giai đoạn Tiền xử lý chống Data Leakage (5 mục chuẩn)
-│   ├── Feature_Engineering_Phase.md   # Tài liệu giai đoạn Biểu diễn đặc trưng & Không gian ẩn (5 mục chuẩn)
-│   ├── Training_Phase.md              # Tài liệu giai đoạn Huấn luyện MLP, L2/Dropout & Tuning (5 mục chuẩn)
-│   ├── Evaluation_Phase.md            # Tài liệu giai đoạn Đánh giá 5 chỉ số, 5-Fold CV & Model Summary (5 mục chuẩn)
-│   ├── Inference_Phase.md             # Tài liệu giai đoạn Suy luận dự đoán giá nhà thực tế (5 mục chuẩn)
-│   ├── Tests_Phase.md                 # Tài liệu giai đoạn Kiểm thử đơn vị tự động 8 tests (5 mục chuẩn)
-│   ├── MLP Regression.md              # Hồ sơ chi tiết mô hình MLP Regression (5 mục chuẩn)
-│   ├── LinearRegression.md            # Hồ sơ chi tiết mô hình Linear Regression (5 mục chuẩn)
-│   ├── DecisionTreeRegression.md      # Hồ sơ chi tiết mô hình Decision Tree Regression (5 mục chuẩn)
-│   ├── RandomForestRegression.md      # Hồ sơ chi tiết mô hình Random Forest Regression (5 mục chuẩn)
-│   ├── Model_Comparison.md            # Tài liệu đối sánh học thuật 4 mô hình, 5-Fold CV & Tuning kiến trúc
-│   └── Model_Summary.md               # Báo cáo trích xuất tham số và chẩn đoán phần dư chi tiết của 4 mô hình
+├── src/                               # Mã nguồn module hóa
+│   ├── __init__.py
+│   ├── utils.py                       # Cấu hình, seed tái lập (Python/NumPy/PyTorch), I/O
+│   ├── tracking.py                    # Quản lý Run ID, log và trạng thái tiến độ
+│   ├── data_loader.py                 # Nạp boston_housing.csv & kiểm tra toàn vẹn
+│   ├── eda.py                         # Thống kê mô tả, tương quan Pearson & kiểm toán ngoại lai
+│   ├── preprocess.py                  # Chia Train_sub/Val/Test, StandardScaler & Leakage Audit
+│   ├── model.py                       # BostonHousingDataset, BostonMLPNet(nn.Module) & 3 Baselines
+│   ├── train.py                       # Vòng lặp huấn luyện PyTorch (CUDA/CPU), EarlyStopping & lưu .pth
+│   ├── evaluate.py                    # Tính 5 chỉ số hồi quy, phân tích phần dư & xuất predictions
+│   ├── model_summary.py               # 5-Fold CV, Tuning 4 kiến trúc MLP & thống kê Model Summary
+│   ├── visualize.py                   # Tạo 18 biểu đồ thực nghiệm độ phân giải 300 DPI
+│   └── report.py                      # Tổng hợp báo cáo Markdown/HTML/PDF đồng bộ
 │
+├── tests/
+│   └── test_lab04.py                  # Bộ 8 bài kiểm thử đơn vị tự động (pytest)
+│
+├── models/                            # Lưu mlp_regression.pth, *.pkl, standard_scaler.pkl & history
+├── experiments/                       # Lưu kết quả thí nghiệm mở rộng
+├── output/                            # Thư mục đầu ra phụ trợ
 └── reports/
-    ├── LAB_04_REPORT.html             # Báo cáo HTML tương tác theo sơ đồ luồng (Flow Map + 07 Stages)
-    ├── experiment_summary.md          # Báo cáo tổng hợp thực nghiệm của phiên chạy mới nhất
-    ├── figures/                       # Kho lưu trữ tập trung 18 biểu đồ chuẩn (Single Source of Truth)
-    ├── metrics/                       # Các tệp JSON & CSV (test_metrics, eda_outlier, kfold_cv, mlp_tuning, model_summary)
-    └── predictions/                   # Kết quả dự đoán chi tiết trên 102 mẫu kiểm tra
+    ├── figures/                       # Kho đơn nhất chứa 18 biểu đồ (.png) & lịch sử theo Run ID
+    ├── metrics/                       # Bảng kết quả Test, 5-Fold CV, Tuning & Model Summary (.csv/.json)
+    ├── predictions/                   # Dự đoán từng mẫu Test kèm sai số tuyệt đối & APE (%)
+    ├── LAB_04_REPORT.html             # Báo cáo HTML tương tác giao diện UTH
+    └── LAB_04_REPORT.pdf              # Báo cáo PDF kỹ thuật 9 trang
 ```
 
----
+## 4. Kiến trúc Mạng PyTorch MLP (`BostonMLPNet`)
 
-## 4. Hướng dẫn Cài đặt và Thực thi Nhanh (Installation & Execution)
+Mạng truyền thẳng được định nghĩa bằng `torch.nn.Module` trong `src/model.py`, khởi tạo trọng số **He Normal (`kaiming_normal_`)** cho các tầng `ReLU` và **Xavier Uniform (`xavier_uniform_`)** cho tầng đầu ra `Linear`:
 
-### 4.1. Cài đặt trên Windows PowerShell
+| Tầng (Layer) | Kích thước (Shape) | Hàm kích hoạt | Số tham số | Ghi chú |
+| :--- | :---: | :---: | :---: | :--- |
+| Input Layer | `(Batch, 13)` | None | 0 | 13 đặc trưng đã chuẩn hóa Z-Score |
+| `hidden_layer_1` (`nn.Linear`) | `13 → 32` | `nn.ReLU()` | 448 | `13 × 32 + 32` |
+| `dropout_1` (`nn.Dropout`) | `p = 0.05` | None | 0 | Chống đồng thích nghi nơ-ron |
+| `hidden_layer_2` (`nn.Linear`) | `32 → 16` | `nn.ReLU()` | 528 | `32 × 16 + 16` |
+| `dropout_2` (`nn.Dropout`) | `p = 0.05` | None | 0 | Chống quá khớp |
+| `output_layer` (`nn.Linear`) | `16 → 1` | `Linear` | 17 | `16 × 1 + 1` (dự đoán liên tục) |
+| **Tổng tham số huấn luyện** | — | — | **993** | `Adam(lr=0.005, weight_decay=0.001)` |
+
+- **Hội tụ huấn luyện**: Cấu hình tối đa `100` epochs, `batch_size = 32` (`11` batches/epoch trên `323` mẫu `Train_sub`). `EarlyStopping (patience=15, min_delta=0.001)` dừng tại **Epoch 56** và khôi phục trọng số tốt nhất tại **Epoch 41** (`Train MSE = 8.4487`, `Val MSE = 15.8257`, `Val MAE = 2.8341`, `Val MAPE = 13.85%`; `Best Val MAE` toàn quá trình = `2.7935`).
+
+## 5. Kết quả Thực nghiệm Chính thức (`Run ID: 20261128_192736_8ef00b`)
+
+### 5.1. So sánh 4 Mô hình trên Tập Kiểm tra Độc lập (Test Set — 102 mẫu)
+
+| Mô hình | Test MSE (↓) | Test RMSE (↓) | Test MAE (↓) | Test MAPE (↓) | Test R² (↑) | Train R² | Within ±$3k | Thời gian train |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **MLP Regression (PyTorch)** | 13.5348 | 3.6790 | 2.2902 | 12.09% | 0.8154 | 0.8857 | 76.47% | 6.6665s |
+| **Linear Regression (OLS)** | 24.2911 | 4.9286 | 3.1891 | 16.87% | 0.6688 | 0.7509 | 58.82% | 0.0021s |
+| **Decision Tree (`depth=6`)** | **10.5431** | **3.2470** | 2.5192 | 13.88% | **0.8562** | 0.9229 | 68.63% | 0.0038s |
+| **Random Forest (`100 trees`)** | 11.5205 | 3.3942 | **2.0994** | **10.82%** | 0.8429 | 0.9526 | **81.37%** | 0.1821s |
+
+- **Điểm nổi bật**: PyTorch MLP giảm **44.28% Test MSE** so với `Linear Regression` (`13.5348` vs `24.2911`), đồng thời có phần dư trung bình sát `0` nhất (`+0.0121`) và đạt `MAE`, `MAPE` tốt hơn `Decision Tree`.
+
+### 5.2. Đánh giá 5-Fold Cross-Validation (506 mẫu — Chống rò rỉ từng Fold)
+
+| Mô hình | CV MSE (Mean ± Std) | CV RMSE | CV MAE | CV MAPE | CV R² (Mean ± Std) | Thời gian tổng (5 Folds) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **MLP Regression (PyTorch)** | **12.4888 ± 2.7870** | **3.5177** | 2.4428 | 11.99% | **0.8483 ± 0.0352** | 21.6900s |
+| **Random Forest** | 12.5518 ± 1.9864 | 3.5339 | **2.3361** | **11.68%** | 0.8459 ± 0.0395 | 0.8269s |
+| **Decision Tree** | 18.3829 ± 11.6161 | 4.1529 | 2.8782 | 14.54% | 0.7832 ± 0.1212 | 0.0181s |
+| **Linear Regression** | 23.4886 ± 2.0601 | 4.8428 | 3.3885 | 17.01% | 0.7152 ± 0.0419 | 0.0058s |
+
+- Trên 5-Fold Cross-Validation, **PyTorch MLP đạt độ chính xác trung bình cao nhất (`CV R² = 0.8483 ± 0.0352`, `CV MSE = 12.4888`)**, trong khi `Decision Tree` đơn lẻ bộc lộ phương sai rất lớn giữa các Fold (`Std MSE = 11.6161`).
+
+### 5.3. Đối sánh Tuning 4 Kiến trúc PyTorch MLP
+
+| Kiến trúc | Hidden Units | Tham số | Train MSE | Val MSE | Test MSE | Test MAE | Test MAPE | Test R² |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **MLP_Small (`13→16→8→1`)** | `[16, 8]` | 369 | 8.4158 | 14.6431 | **12.4992** | **2.2884** | **11.84%** | **0.8296** |
+| **MLP_Baseline (`13→32→16→1`)** | `[32, 16]` | 993 | 8.4487 | 15.8257 | 13.5348 | 2.2902 | 12.09% | 0.8154 |
+| **MLP_Wide (`13→64→32→1`)** | `[64, 32]` | 3,009 | 8.3452 | 14.6707 | 13.7687 | 2.4422 | 12.92% | 0.8122 |
+| **MLP_Deep (`13→64→32→16→1`)** | `[64, 32, 16]` | 3,521 | 7.4476 | 12.8325 | 13.7648 | 2.6371 | 13.26% | 0.8123 |
+
+### 5.4. Chẩn đoán Thống kê `Model Summary` & Suy luận Mẫu
+
+- **Model Summary (`MLP_Baseline`)**: `Log-Likelihood = -1036.9087`, `AIC = 2101.8174`, `BIC = 2157.8373`, `F-statistic = 232.5167`, `Durbin-Watson = 2.0024` (không có tự tương quan phần dư bậc 1), `Jarque-Bera = 613.8876`.
+- **Suy luận thực tế trên căn hộ mẫu #0**: Nạp lại `models/standard_scaler.pkl` và `models/mlp_regression.pth`, giá thực tế `MEDV = $24.00k` (`$24,000 USD`), dự đoán PyTorch MLP = `$27.46k` (`$27,465 USD`), sai số tuyệt đối `$3.46k` (`APE = 14.44%`).
+
+## 6. Hướng dẫn Cài đặt & Thực thi Nhanh
+
+### 6.1. Thiết lập môi trường (Windows PowerShell)
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -102,70 +158,24 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4.2. Cài đặt trên macOS / Linux / Git Bash
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
+### 6.2. Thực thi Pipeline, Kiểm thử & Xuất Báo cáo
 
-### 4.3. Chạy Toàn bộ Dự án bằng 1 Lệnh Duy nhất
 ```bash
+# 1. Chạy toàn bộ Pipeline 6 bước (Data -> EDA -> Preprocess -> Train -> Evaluate -> Report)
 python run_lab04.py
+
+# 2. Chạy riêng phân tích mở rộng (5-Fold CV, Tuning 4 kiến trúc MLP & Model Summary)
+python -m src.model_summary
+
+# 3. Xuất báo cáo HTML & PDF giao diện UTH
+python render_report.py
+
+# 4. Chạy bộ kiểm thử đơn vị (8/8 test cases)
+pytest tests/test_lab04.py -v
 ```
-*(Xem hướng dẫn chi tiết từng bước từ Step 1 đến Step 10 tại `docs/EXECUTION_GUIDE.md` và giải thích chi tiết từng file tại `docs/FILE_GUIDE.md`).*
 
----
-## 5. Kết quả Thực nghiệm Chính thức (Results Summary)
+Hoặc mở `notebooks/lab04.ipynb` trong VS Code / Jupyter để xem trực tiếp toàn bộ 21 phần thực nghiệm kèm 18 biểu đồ tích hợp. Xem hướng dẫn chi tiết từng bước tại `docs/EXECUTION_GUIDE.md` và mô tả chi tiết từng tệp tin tại `docs/FILE_GUIDE.md`.
 
-Kết quả đồng bộ từ `notebooks/lab04.ipynb` (Run ID `20261119_183635_839530`, backend **`PyTorch (torch.nn.Module | CUDA)`** + **`scikit-learn`**):
+## 7. Nghiệm thu Chất lượng (`AC01–AC14`)
 
-### 5.1. Hiệu suất trên Tập Hold-out Test (`102` mẫu) & 5-Fold Cross-Validation (`506` mẫu)
-
-| Mô hình (Model) | Test MSE (↓) | Test RMSE (↓) | Test MAE (↓) | Test MAPE (↓) | Test $R^2$ (↑) | Train $R^2$ | 5-Fold CV MSE (Mean ± Std ↓) | 5-Fold CV $R^2$ (Mean ± Std ↑) | CV Max Error Mean (Max) | Thời gian Test / CV Mean |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **MLP Regression (`13->32->16->1`)** | `13.5348` | `3.6790` | `2.2902` | `12.09%` | `0.8154` | `0.8857` | **`12.4888 ± 2.7870`** | **`0.8483 ± 0.0352`** | `17.6804` (`24.3206`) | `6.1319s` / `4.0215s` |
-| **Linear Regression (OLS)** | `24.2911` | `4.9286` | `3.1891` | `16.87%` | `0.6688` | `0.7509` | `23.4886 ± 2.0601` | `0.7152 ± 0.0419` | `21.7948` (`27.6509`) | `0.0083s` / `0.0011s` |
-| **Decision Tree (`max_depth=6`)** | **`10.5431`** | **`3.2470`** | `2.5192` | `13.88%` | **`0.8562`** | `0.9229` | `18.3829 ± 11.6161` | `0.7832 ± 0.1212` | **`15.8742`** (`30.7333`) | **`0.0073s`** / `0.0028s` |
-| **Random Forest (`100 trees`)** | `11.5205` | `3.3942` | **`2.0994`** | **`10.82%`** | `0.8429` | `0.9526` | `12.5518 ± 1.9864` | `0.8459 ± 0.0395` | `18.1242` (`26.2513`) | `0.1655s` / `0.1523s` |
-
-### 5.2. Đối sánh Tuning 4 Kiến trúc PyTorch MLP (`mlp_architecture_tuning.csv`)
-
-| Kiến trúc MLP | Params | Best Epoch | Train MSE | Val MSE | Test MSE (↓) | Test MAE (↓) | Test MAPE (↓) | Test $R^2$ (↑) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`MLP_Small` (`13->16->8->1`)** | `369` | `93/100` | `8.4158` | `14.6431` | **`12.4992`** | **`2.2884`** | **`11.84%`** | **`0.8296`** |
-| **`MLP_Baseline` (`13->32->16->1`)** | `993` | `41/56` | `8.4487` | `15.8257` | `13.5348` | `2.2902` | `12.09%` | `0.8154` |
-| **`MLP_Wide` (`13->64->32->1`)** | `3,009` | `34/49` | `8.3452` | `14.6707` | `13.7687` | `2.4422` | `12.92%` | `0.8122` |
-| **`MLP_Deep` (`13->64->32->16->1`)** | `3,521` | `31/46` | **`7.4476`** | **`12.8325`** | `13.7648` | `2.6371` | `13.26%` | `0.8123` |
-
-### Nhận xét:
-- **Trên 5-Fold Cross-Validation (`506` mẫu)**: **`PyTorch MLP Regression`** đứng **Hạng #1** về độ chính xác tổng quát (`CV R² = 0.8483 ± 0.0352`, `CV MSE = 12.4888 ± 2.7870`), nhỉnh hơn nhẹ `Random Forest` (`0.8459 ± 0.0395`) và ổn định hơn hẳn `Decision Tree` đơn lẻ (`0.7832 ± 0.1212`).
-- **Trên tập Hold-out Test (`102` mẫu)**: `PyTorch MLP Regression` (`13-32-16-1`, `993` tham số, Best Epoch `41/56`) **giảm 44.28% MSE** so với `Linear Regression` (`24.2911` $\rightarrow$ `13.5348`), đạt `Within ±$3k USD = 76.47%` và có phần dư ít chệch nhất (`Mean_Residual = +0.0121`, `Durbin-Watson = 2.0024`).
-- **Bài học Bias–Variance từ Architecture Tuning**: Trên tập dữ liệu nhỏ (`323` mẫu `Train_sub`), kiến trúc gọn **`MLP_Small` (`369` tham số)** tổng quát hóa tốt nhất trên tập Test (`Test R² = 0.8296`, `Test MAPE = 11.84%`), trong khi `MLP_Deep` (`3,521` tham số) đạt `Train MSE` và `Val MSE` thấp nhất nhưng không cải thiện thêm được trên `Test`.
-
----
-
-## 6. Danh mục Biểu đồ Trực quan hóa (`reports/figures/`)
-
-1. `target_distribution.png`: Phân phối giá nhà trung vị `MEDV` (Histogram + KDE + Boxplot).
-2. `correlation_heatmap.png`: Ma trận tương quan Pearson giữa 13 đặc trưng và `MEDV`.
-3. `feature_distributions.png`: Phân phối của 13 biến đặc trưng đầu vào ở thang đo gốc.
-4. `feature_target_relationships.png`: Quan hệ phi tuyến giữa 6 đặc trưng quan trọng nhất và `MEDV`.
-5. `train_val_test_split.png`: Đối chiếu kích thước và phân phối giữa tập `Train`, `Validation` và `Test`.
-6. `mlp_training_loss_curve.png` & `mlp_train_vs_val_loss.png`: Đường cong hội tụ Loss/MAE/MAPE của PyTorch MLP qua các epoch.
-7. `training_time_comparison.png`: So sánh thời gian huấn luyện giữa 4 mô hình.
-8. `actual_vs_predicted_mlp.png` & `actual_vs_predicted_all.png`: Đối chiếu Giá trị Thực tế vs Dự đoán trên tập Test.
-9. `residual_plot_all.png` & `residual_distribution_all.png`: Phân tích phần dư $e = y - \hat{y}$ trên tập Test.
-10. `model_comparison_mse.png`, `model_comparison_mae.png`, `model_comparison_mape.png`, `model_comparison_r2.png`: Đối chiếu 4 mô hình theo MSE, MAE, MAPE (%) và $R^2$.
-11. `kfold_cv_comparison.png`: Trực quan hóa `Mean ± Std` của 5-Fold Cross-Validation.
-12. `mlp_architecture_tuning.png`: So sánh `Train / Val / Test MSE` của 4 kiến trúc MLP.
-
----
-
-## 7. Giới hạn Kỹ thuật và Lưu ý Thực nghiệm (Technical Limitations)
-
-1. **Giới hạn của bộ dữ liệu Boston Housing**: Kích thước mẫu nhỏ (`506` bản ghi thu thập năm 1978), có `16` mẫu bị cắt ngưỡng trần tại `MEDV = 50.0` (`$50,000 USD` — nguồn gốc chính của các sai số cực đại) và chứa biến lịch sử `B` cần lưu ý về đạo đức dữ liệu.
-2. **Tương thích Đa môi trường (Dual-Backend Compatibility)**:
-   - Hệ thống mặc định sử dụng **PyTorch (`BostonMLPNet`, tự động chạy GPU CUDA nếu khả dụng, fallback sang CPU)** cho mạng MLP và **`scikit-learn`** cho 3 mô hình đối chiếu.
-   - Trong môi trường không cài sẵn PyTorch, `src/model.py` tự động chuyển sang lớp **`NumPySequentialMLP`** cài đặt tường minh Forward Pass, Backpropagation và Adam Optimizer bằng NumPy thuần để đảm bảo pipeline vẫn chạy và hội tụ bình thường.
+Hệ thống đạt trạng thái **PASS 14/14 tiêu chí chấp nhận (`AC01–AC14`)**, bao gồm: kiến trúc module hóa (`AC01`), đọc dữ liệu cục bộ không dùng `load_boston()` (`AC02–AC03`), chống rò rỉ dữ liệu (`AC04–AC05`), kiến trúc PyTorch MLP chuẩn 993 tham số và dừng sớm tại Epoch 41 (`AC06–AC07`), đối sánh 4 mô hình với đủ 5 chỉ số (`AC08–AC09`), kho 18 biểu đồ đồng bộ (`AC10`), chạy tự động toàn trình & báo cáo HTML/PDF/Markdown (`AC11–AC12`), `8/8` kiểm thử đơn vị `pytest` (`AC13`), và hoàn tất 5-Fold CV, Outlier Audit cùng `Model Summary` (`AC14`).

@@ -1,6 +1,6 @@
 {
-    "run_id": "20261119_194503_25e6e6",
-    "timestamp": "2026-11-19T19:45:22+07:00",
+    "run_id": "20261128_192736_8ef00b",
+    "timestamp": "2026-11-28T19:27:56+07:00",
     "backend_info": {
         "has_pytorch": true,
         "has_tensorflow": false,
@@ -55,10 +55,10 @@
         "batch_size": 32
     },
     "training_times_seconds": {
-        "MLP Regression": 6.2012,
-        "Linear Regression": 0.0016,
-        "Decision Tree": 0.0041,
-        "Random Forest": 0.1697
+        "MLP Regression": 6.6665,
+        "Linear Regression": 0.0021,
+        "Decision Tree": 0.0038,
+        "Random Forest": 0.1821
     },
     "saved_models": [
         "models/mlp_regression.pth",

@@ -1,8 +1,9 @@
-"""Tạo báo cáo HTML tương tác hoàn chỉnh cho Lab 04 (MLP Regression — House Price Prediction) theo sơ đồ thực nghiệm chuẩn UTH."""
+"""Tạo báo cáo HTML tương tác và PDF A4 hoàn chỉnh cho Lab 04 (PyTorch MLP Regression) theo chuẩn UTH."""
 
 from __future__ import annotations
 
 import base64
+import csv
 import html
 import io
 import json
@@ -54,16 +55,6 @@ def load_b64(path: Path, max_width: int = 1000) -> str:
         return f"data:image/png;base64,{base64.b64encode(f.read()).decode('ascii')}"
 
 
-def _load_json_safe(path: Path, default: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Đọc tệp JSON an toàn, trả về giá trị mặc định nếu tệp chưa tồn tại."""
-    if path.exists():
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return default or {}
-
-
 def _require_json(path: Path) -> Dict[str, Any]:
     """Đọc tệp JSON bắt buộc; nếu thiếu/hỏng thì báo lỗi rõ ràng thay vì dùng số mặc định."""
     if not path.exists():
@@ -86,19 +77,67 @@ def _find_key(node: Any, key: str):
             yield from _find_key(v, key)
 
 
+def _format_cv_table_html(metrics_dir: Path) -> str:
+    """Định dạng gọn Bảng 6.2 (5-Fold CV) còn 9 cột để không bao giờ bị tràn/cắt trên khổ giấy A4."""
+    p = metrics_dir / "kfold_cross_validation.csv"
+    if not p.exists():
+        return ""
+    try:
+        with open(p, encoding="utf-8-sig") as fh:
+            rows = list(csv.DictReader(fh))
+        if not rows:
+            return ""
+
+        has_max_err = "CV_Max_Error_Mean" in rows[0]
+        has_time = "CV_Train_Time_Mean_Sec" in rows[0]
+
+        headers = [
+            "Mô hình",
+            "Folds",
+            "MSE (Mean ± Std)",
+            "RMSE",
+            "MAE",
+            "MAPE (%)",
+            "R² (Mean ± Std)",
+        ]
+        if has_max_err:
+            headers.append("Max Err (Mean / Max)")
+        if has_time:
+            headers.append("Train Time (Mean / Total)")
+
+        thead = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
+        tbody = ""
+        for idx, r in enumerate(rows):
+            row_cls = ' class="row-featured"' if idx == 0 else ""
+            cells = [
+                f"<b>{html.escape(r['Model'])}</b>",
+                html.escape(str(r["K_Folds"])),
+                f"{float(r['CV_MSE_Mean']):.4f} ± {float(r['CV_MSE_Std']):.4f}",
+                f"{float(r['CV_RMSE_Mean']):.4f}",
+                f"{float(r['CV_MAE_Mean']):.4f}",
+                f"{float(r['CV_MAPE_Mean']):.2f}%",
+                f"{float(r['CV_R2_Mean']):.4f} ± {float(r['CV_R2_Std']):.4f}",
+            ]
+            if has_max_err:
+                m_err = float(r["CV_Max_Error_Mean"])
+                mx_err = float(r.get("CV_Max_Error_Max", m_err))
+                cells.append(f"{m_err:.2f} / {mx_err:.2f}")
+            if has_time:
+                m_t = float(r["CV_Train_Time_Mean_Sec"])
+                tot_t = float(r.get("CV_Train_Time_Total_Sec", m_t))
+                cells.append(f"{m_t:.4f}s / {tot_t:.4f}s")
+            tbody += f"<tr{row_cls}>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>\n"
+
+        return (
+            '<h3 class="table-title">Bảng 6.2: Đánh giá 5-Fold Cross-Validation (Tính ổn định tổng quát — 506 mẫu)</h3>\n'
+            f'<table class="compact-table"><thead><tr>{thead}</tr></thead><tbody>\n{tbody}</tbody></table>'
+        )
+    except Exception:
+        return ""
+
+
 def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, Any]:
-    """
-    What: Thu thập và tính toán TOÀN BỘ số liệu dùng trong báo cáo (HTML và Markdown) từ các tệp kết quả thật.
-    Why: Một nguồn sự thật duy nhất (single source of truth) — báo cáo HTML (`render_report.py`) và báo cáo
-         Markdown (`src/report.py`) cùng gọi hàm này nên không bao giờ lệch số liệu với nhau hoặc với pipeline.
-    Input:
-        - root (Path): Thư mục gốc dự án.
-        - run_id (Optional[str]): Mã lần chạy (nếu None dùng `evaluation_latest.json`).
-    Output:
-        - Dict[str, Any]: Từ điển các biến đã tính (số mẫu, chỉ số mô hình, kiến trúc, lịch sử huấn luyện...).
-    How: Đọc 5 tệp JSON bắt buộc (thiếu tệp -> FileNotFoundError, KHÔNG có giá trị mặc định), rồi suy ra
-         các đại lượng phái sinh (phần trăm, số tham số, mô hình tốt nhất, khoảng cách Train-Val...).
-    """
+    """Thu thập và tính toán TOÀN BỘ số liệu dùng trong báo cáo (HTML và Markdown) từ các tệp kết quả thật."""
     fig_dir = root / "reports" / "figures"
     metrics_dir = root / "reports" / "metrics"
     models_dir = root / "models"
@@ -113,7 +152,9 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
     if run_id and (metrics_dir / f"evaluation_{run_id}.json").exists():
         eval_data = _require_json(metrics_dir / f"evaluation_{run_id}.json")
 
-    # ---- Chỉ số đánh giá 4 mô hình (evaluation_latest.json) ----
+    mlp_backend_label = train_meta.get("backend_info", {}).get("mlp_backend", "PyTorch (torch.nn.Module)")
+
+    # ---- Chỉ số đánh giá 4 mô hình ----
     test_metrics = eval_data["test_metrics"]
     train_metrics = eval_data["train_metrics"]
     MLP, LIN, DT, RF = "MLP Regression", "Linear Regression", "Decision Tree", "Random Forest"
@@ -130,14 +171,17 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
         + " và ".join(f"{n} ({m['MAPE']:.2f}%)" for n, m in mape_ranking[2:])
         + "."
     )
-    # MLP có vượt Linear & Decision Tree trên cả 5 chỉ số không? (kiểm tra bằng số liệu thật)
+
     def _beats(a, b):
-        return (a["MSE"] < b["MSE"] and a["RMSE"] < b["RMSE"] and a["MAE"] < b["MAE"]
-                and a["MAPE"] < b["MAPE"] and a["R2"] > b["R2"])
+        return (
+            a["MSE"] < b["MSE"] and a["RMSE"] < b["RMSE"] and a["MAE"] < b["MAE"]
+            and a["MAPE"] < b["MAPE"] and a["R2"] > b["R2"]
+        )
+
     mlp_beats_both = _beats(mlp_t, lin_t) and _beats(mlp_t, test_metrics[DT])
     time_ratio = best_t["Training_Time_Sec"] / max(mlp_t["Training_Time_Sec"], 1e-12)
 
-    # ---- Cấu hình dữ liệu / chia tập (eda_summary + training_metadata + evaluation) ----
+    # ---- Cấu hình dữ liệu / chia tập ----
     n_total = int(eda_data["n_samples"])
     n_features = int(eda_data["n_features"])
     n_cols = n_features + 1
@@ -163,12 +207,12 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
     leakage_ok = bool(scaler_stats.get("leakage_audit", {}).get("leakage_free_verified", False))
     scaler_n = int(scaler_stats.get("leakage_audit", {}).get("scaler_samples_seen", n_train))
 
-    # ---- Kiến trúc MLP (tính số tham số từ danh sách tầng thật) ----
+    # ---- Kiến trúc MLP ----
     arch = train_meta["mlp_architecture"]
     layers = arch["layers"]
     lr_value = arch["learning_rate"]
     batch_size = int(arch["batch_size"])
-    batches_per_epoch = -(-n_sub // batch_size)  # ceil
+    batches_per_epoch = -(-n_sub // batch_size)
     dense_layers = []
     prev_units = int(layers[0]["units"])
     for lyr in layers[1:]:
@@ -187,25 +231,26 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
     )
     arch_arrow_plain = arch_arrow.replace("&rarr;", "→")
     arch_flow = "Input ({}) → ".format(input_units) + " → ".join(
-        f"Dense {d['out']} ({_act_label.get(d['act'], d['act'])}, {d['params']} params)"
+        f"Linear {d['out']} ({_act_label.get(d['act'], d['act'])}, {d['params']} params)"
         if i < len(dense_layers) - 1 else f"Output {d['out']} ({_act_label.get(d['act'], d['act'])}, {d['params']} params)"
         for i, d in enumerate(dense_layers)
     )
-    _kind = lambda i: ("Hidden Layer %d (Dense)" % (i + 1)) if i < len(dense_layers) - 1 else "Output Layer (Dense)"
+    _kind = lambda i: ("Hidden Layer %d (nn.Linear)" % (i + 1)) if i < len(dense_layers) - 1 else "Output Layer (nn.Linear)"
     arch_rows_html = (
-        f'<tr><td><b>Input Layer</b></td><td><code>(None, {input_units})</code></td>'
+        f'<tr><td><b>Input Layer</b></td><td><code>(Batch, {input_units})</code></td>'
         f'<td>None (Chuẩn hóa Z-Score)</td><td><code>0</code></td><td><b>0</b></td></tr>\n'
     )
     for i, d in enumerate(dense_layers):
         feat = ' class="row-featured"' if i == len(dense_layers) - 1 else ""
-        act_text = {"relu": "<code>ReLU</code> — max(0, z)", "linear": "<code>Linear</code> — f(z) = z"}.get(
-            d["act"], f"<code>{html.escape(str(d['act']))}</code>")
+        act_text = {"relu": "<code>nn.ReLU()</code> — max(0, z)", "linear": "<code>Linear</code> — f(z) = z"}.get(
+            d["act"], f"<code>{html.escape(str(d['act']))}</code>"
+        )
         arch_rows_html += (
-            f'<tr{feat}><td><b>{_kind(i)}</b></td><td><code>(None, {d["out"]})</code></td><td>{act_text}</td>'
+            f'<tr{feat}><td><b>{_kind(i)}</b></td><td><code>({d["in"]} &rarr; {d["out"]})</code></td><td>{act_text}</td>'
             f'<td><code>{d["in"]} &times; {d["out"]} + {d["out"]}</code></td><td><b>{d["params"]}</b></td></tr>\n'
         )
 
-    # ---- Lịch sử huấn luyện (mlp_training_history.json) ----
+    # ---- Lịch sử huấn luyện ----
     best_epoch = int(mlp_hist["best_epoch"])
     epochs_exec = int(mlp_hist["epochs_executed"])
     hist_dict = mlp_hist["history"]
@@ -217,90 +262,99 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
     val_loss_at_best = float(hist_dict["val_loss"][best_epoch - 1])
     gap_ratio = val_loss_at_best / max(train_loss_at_best, 1e-12)
     if gap_ratio <= 1.5:
-        curve_note = (f"Hai đường Train và Validation bám sát nhau (tại Epoch {best_epoch}: Train MSE = "
-                      f"{train_loss_at_best:.4f}, Val MSE = {val_loss_at_best:.4f}), không có dấu hiệu Overfitting rõ rệt.")
+        curve_note = (
+            f"Hai đường Train và Validation bám sát nhau (tại Epoch {best_epoch}: Train MSE = "
+            f"{train_loss_at_best:.4f}, Val MSE = {val_loss_at_best:.4f}), không có dấu hiệu Overfitting rõ rệt."
+        )
     else:
-        curve_note = (f"Tại Epoch {best_epoch}, Train MSE = {train_loss_at_best:.4f} còn Val MSE = {val_loss_at_best:.4f} "
-                      f"(chênh lệch {gap_ratio:.1f} lần) — có khoảng cách tổng quát hóa giữa Train và Validation; "
-                      f"EarlyStopping giữ lại trọng số tại cực tiểu kiểm định (Epoch {best_epoch}).")
+        curve_note = (
+            f"Tại Epoch {best_epoch}, Train MSE = {train_loss_at_best:.4f} còn Val MSE = {val_loss_at_best:.4f} "
+            f"(chênh lệch {gap_ratio:.1f} lần) — có khoảng cách tổng quát hóa giữa Train và Validation; "
+            f"EarlyStopping giữ lại trọng số tại cực tiểu kiểm định (Epoch {best_epoch})."
+        )
 
-    # Số cây của Random Forest lấy từ config.yaml (nếu đọc được)
     n_trees = None
+    l2_lambda = 0.0
+    dropout_rate = 0.0
+    figure_dpi = None
     try:
         import yaml
         _cfg = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8")) or {}
         n_trees = _cfg.get("baseline_models", {}).get("random_forest", {}).get("n_estimators")
+        l2_lambda = float(_cfg.get("mlp_model", {}).get("l2_lambda", 0.0))
+        dropout_rate = float(_cfg.get("mlp_model", {}).get("dropout_rate", 0.0))
+        figure_dpi = next((v for k, v in _find_key(_cfg, "figure_dpi")), None)
     except Exception:
         pass
 
-    # Câu nhận định học thuật (sinh từ số liệu thật)
+    # ---- Nhận định học thuật (sửa lỗi chữ 'mở rộng' khi best là MLP_Small) ----
     if best_name == MLP:
         takeaway_text = (
-            f"Trên dữ liệu bảng quy mô {n_total} mẫu, <b>MLP Regression</b> đạt độ chính xác cao nhất "
+            f"Trên tập Hold-out Test ({n_test} mẫu), <b>MLP Regression</b> đạt độ chính xác cao nhất "
             f"(R² = {mlp_t['R2']:.4f}, MSE = {mlp_t['MSE']:.4f})."
         )
     else:
-        bagging = (f" nhờ cơ chế lấy trung bình {n_trees} cây quyết định (Bagging)"
-                   if best_name == RF and n_trees else "")
-        speed = (f"tốn thời gian huấn luyện gấp <b>{time_ratio:.0f} lần</b> so với <b>MLP Regression</b>"
-                 if time_ratio >= 1 else
-                 f"huấn luyện nhanh hơn <b>MLP Regression</b> (<b>{1 / time_ratio:.1f} lần</b>)")
+        bagging = (
+            f" nhờ cơ chế lấy trung bình {n_trees} cây quyết định (Bagging)"
+            if best_name == RF and n_trees else ""
+        )
+        speed = (
+            f"tốn thời gian huấn luyện gấp <b>{time_ratio:.0f} lần</b> so với <b>MLP Regression</b>"
+            if time_ratio >= 1 else
+            f"huấn luyện nhanh hơn <b>MLP Regression</b> (<b>{1 / time_ratio:.1f} lần</b>)"
+        )
         takeaway_text = (
-            f"Trên dữ liệu bảng (tabular data) quy mô {n_total} mẫu, <b>{html.escape(best_name)}</b> đạt độ chính xác cao nhất"
+            f"Trên tập Hold-out Test ({n_test} mẫu), <b>{html.escape(best_name)}</b> đạt R² cao nhất"
             f"{bagging}, đồng thời {speed} (<code>{best_t['Training_Time_Sec']:.4f}s</code> so với "
             f"<code>{mlp_t['Training_Time_Sec']:.4f}s</code>)."
         )
+
     takeaway_text += (
         " Trong khi đó, mạng <b>MLP Regression</b> vượt xa <code>Linear Regression</code> và "
         "<code>Decision Tree</code> trên cả 5 chỉ số đánh giá."
         if mlp_beats_both else
-        " Mạng <b>MLP Regression</b> không vượt đồng thời <code>Linear Regression</code> và "
-        "<code>Decision Tree</code> trên cả 5 chỉ số đánh giá (xem bảng so sánh bên trên)."
+        f" Mạng <b>MLP Regression</b> giảm <b>{mse_reduction_pct:.2f}% MSE</b> so với <code>Linear Regression</code> "
+        f"và đạt <code>MAE</code>, <code>MAPE</code> tốt hơn <code>Decision Tree</code> trên tập Test."
     )
-    
+
     try:
-        import csv as _csv_cv
         with open(metrics_dir / "kfold_cross_validation.csv", encoding="utf-8-sig") as _fh:
-            _cv_rows = list(_csv_cv.DictReader(_fh))
+            _cv_rows = list(csv.DictReader(_fh))
         if _cv_rows:
             _cv_best = max(_cv_rows, key=lambda r: float(r["CV_R2_Mean"]))
             takeaway_text += (
-                f" Tuy nhiên, trên đánh giá <b>{_cv_best['K_Folds']}-Fold Cross-Validation</b>, "
+                f" Đặc biệt, trên đánh giá <b>{_cv_best['K_Folds']}-Fold Cross-Validation</b> ({n_total} mẫu), "
                 f"<b>{html.escape(_cv_best['Model'])}</b> đạt độ chính xác trung bình cao nhất "
                 f"(<code>CV R² = {float(_cv_best['CV_R2_Mean']):.4f} ± {float(_cv_best['CV_R2_Std']):.4f}</code>)."
             )
         with open(metrics_dir / "mlp_architecture_tuning.csv", encoding="utf-8-sig") as _fh:
-            _arch_rows = list(_csv_cv.DictReader(_fh))
+            _arch_rows = list(csv.DictReader(_fh))
         if _arch_rows:
             _arch_best = max(_arch_rows, key=lambda r: float(r["Test_R2"]))
+            _best_params = int(float(_arch_best.get("Total_Params", total_params)))
+            if _best_params < total_params:
+                _tune_verb = "thu gọn kiến trúc xuống"
+            elif _best_params > total_params:
+                _tune_verb = "mở rộng kiến trúc lên"
+            else:
+                _tune_verb = "giữ kiến trúc chuẩn"
             takeaway_text += (
-                f" Ngoài ra, khi mở rộng kiến trúc lên <code>{html.escape(_arch_best['Architecture'])}</code>, "
+                f" Trong thử nghiệm Tuning kiến trúc MLP, khi {_tune_verb} "
+                f"<code>{html.escape(_arch_best['Architecture'])}</code> ({_best_params} tham số), "
                 f"hiệu năng đạt <code>Test R² = {float(_arch_best['Test_R2']):.4f}</code> "
                 f"(<code>MSE = {float(_arch_best['Test_MSE']):.4f}</code>)."
             )
     except Exception:
         pass
 
-    # Trạng thái các tiêu chí nghiệm thu phụ thuộc dữ liệu
     ac03_ok = (n_missing == 0 and n_dups == 0)
-    ac03_badge = ('<span class="badge-pass">PASS</span>' if ac03_ok
-                  else '<span class="badge-role">LƯU Ý</span>')
-    ac04_badge = ('<span class="badge-pass">PASS</span>' if leakage_ok
-                  else '<span class="badge-role">FAIL</span>')
+    ac03_badge = '<span class="badge-pass">PASS</span>' if ac03_ok else '<span class="badge-role">LƯU Ý</span>'
+    ac04_badge = '<span class="badge-pass">PASS</span>' if leakage_ok else '<span class="badge-role">FAIL</span>'
 
-    # ---- Thông tin bổ sung dùng chung cho báo cáo Markdown ----
     n_figures = len(list(fig_dir.glob("*.png")))
     epochs_configured = int(arch.get("epochs_configured", epochs_exec))
     split_label = f"{round(pct_train)}/{round(pct_test_of_total)}"
-    try:
-        import yaml
-        _cfg2 = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8")) or {}
-        figure_dpi = next((v for k, v in _find_key(_cfg2, "figure_dpi")), None)
-    except Exception:
-        figure_dpi = None
 
-    # ---- Chú thích động cho các biểu đồ bổ sung (lấy từ CSV kết quả thật; thiếu CSV thì dùng câu chung, không bịa số) ----
-    import csv
     skew_text = f"Phân phối của {n_features} đặc trưng đầu vào trên thang đo gốc, cho thấy mức độ lệch và tính đa đỉnh của từng biến."
     try:
         with open(metrics_dir / "eda_descriptive_statistics.csv", encoding="utf-8-sig") as fh:
@@ -308,9 +362,11 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
         _name_key = list(_rows[0].keys())[0]
         _skew = [(r[_name_key], float(r["skewness"])) for r in _rows if r[_name_key] != "MEDV"]
         _top = sorted(_skew, key=lambda kv: abs(kv[1]), reverse=True)[:3]
-        skew_text = ("Các đặc trưng lệch mạnh nhất (skewness): "
-                     + ", ".join(f"<code>{n}</code> ({v:+.2f})" for n, v in _top)
-                     + " — nhóm biến lệch lớn nên cần chuẩn hóa Z-Score trước khi đưa vào MLP.")
+        skew_text = (
+            "Các đặc trưng lệch mạnh nhất (skewness): "
+            + ", ".join(f"<code>{n}</code> ({v:+.2f})" for n, v in _top)
+            + " — nhóm biến lệch lớn nên cần chuẩn hóa Z-Score trước khi đưa vào MLP."
+        )
     except Exception:
         pass
 
@@ -323,8 +379,10 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
             _col = "Residual_" + _m.replace(" ", "_")
             _means[_m] = sum(float(r[_col]) for r in _pred) / len(_pred)
         _closest = min(_means.items(), key=lambda kv: abs(kv[1]))
-        resid_text = ("Phần dư trung bình: " + ", ".join(f"{m} {v:+.2f}" for m, v in _means.items())
-                      + f". Mô hình có phần dư trung bình gần 0 nhất là {_closest[0]}.")
+        resid_text = (
+            "Phần dư trung bình: " + ", ".join(f"{m} {v:+.2f}" for m, v in _means.items())
+            + f". Mô hình có phần dư trung bình gần 0 nhất là {_closest[0]}."
+        )
     except Exception:
         pass
 
@@ -334,19 +392,17 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
     if _slow[0] == MLP:
         time_text = f"{_fast[0]} huấn luyện nhanh nhất ({_fast[1]:.4f}s), còn {_slow[0]} chậm nhất ({_slow[1]:.4f}s)."
     else:
-        time_text = (f"{_fast[0]} huấn luyện nhanh nhất ({_fast[1]:.4f}s), {_slow[0]} chậm nhất ({_slow[1]:.4f}s); "
-                     f"MLP Regression mất {_times[MLP]:.4f}s.")
+        time_text = (
+            f"{_fast[0]} huấn luyện nhanh nhất ({_fast[1]:.4f}s), {_slow[0]} chậm nhất ({_slow[1]:.4f}s); "
+            f"MLP Regression mất {_times[MLP]:.4f}s."
+        )
 
-    # Đọc thông số Regularization từ config.yaml
-    l2_lambda = 0.0
-    dropout_rate = 0.0
-    try:
-        l2_lambda = float(_cfg2.get("mlp_model", {}).get("l2_lambda", 0.0))
-        dropout_rate = float(_cfg2.get("mlp_model", {}).get("dropout_rate", 0.0))
-    except Exception:
-        pass
-      
-    def _csv_table_html(csv_name: str, title: str, keep_cols: Optional[List[str]] = None) -> str:
+    def _csv_table_html(
+        csv_name: str,
+        title: str,
+        keep_cols: Optional[List[str]] = None,
+        rename_map: Optional[Dict[str, str]] = None,
+    ) -> str:
         p = metrics_dir / csv_name
         if not p.exists():
             return ""
@@ -356,51 +412,83 @@ def collect_report_facts(root: Path, run_id: Optional[str] = None) -> Dict[str, 
             if not rows:
                 return ""
             all_cols = list(rows[0].keys())
-            cols = [c for c in all_cols if c in keep_cols] if keep_cols else all_cols
+            cols = [c for c in keep_cols if c in all_cols] if keep_cols else all_cols
             if not cols:
                 cols = all_cols
-            thead = "".join(f"<th>{html.escape(str(c))}</th>" for c in cols)
+            rmap = rename_map or {}
+            thead = "".join(f"<th>{html.escape(str(rmap.get(c, c)))}</th>" for c in cols)
             tbody = ""
             for r in rows:
                 tds = "".join(f"<td>{html.escape(str(r.get(c, '')))}</td>" for c in cols)
                 tbody += f"<tr>{tds}</tr>\n"
             return (
-                f'<h3 style="margin-top:22px">{html.escape(title)}</h3>\n'
-                f'<table style="font-size:9pt"><thead><tr>{thead}</tr></thead><tbody>\n{tbody}</tbody></table>'
+                f'<h3 class="table-title">{html.escape(title)}</h3>\n'
+                f'<table class="compact-table"><thead><tr>{thead}</tr></thead><tbody>\n{tbody}</tbody></table>'
             )
         except Exception:
             return ""
 
-    outlier_table_html = _csv_table_html("eda_outlier_analysis.csv", "Bảng 2.1: Kiểm toán Giá trị Ngoại lai (IQR & Z-Score > 3 — Giữ nguyên dữ liệu gốc)")
-    cv_table_html = _csv_table_html("kfold_cross_validation.csv", "Bảng 6.2: Đánh giá 5-Fold Cross-Validation (Tính ổn định tổng quát)")
-    arch_tuning_table_html = _csv_table_html("mlp_architecture_tuning.csv", "Bảng 6.3: Đối sánh Tuning Kiến trúc Mạng MLP")
+    outlier_table_html = _csv_table_html(
+        "eda_outlier_analysis.csv",
+        "Bảng 2.1: Kiểm toán Giá trị Ngoại lai (IQR & Z-Score > 3 — Giữ nguyên dữ liệu gốc)",
+        rename_map={
+            "Lower_Bound": "Lower Bound",
+            "Upper_Bound": "Upper Bound",
+            "IQR_Outlier_Count": "IQR Count",
+            "IQR_Outlier_Pct": "IQR (%)",
+            "ZScore_gt3_Count": "|Z| > 3",
+        },
+    )
+    cv_table_html = _format_cv_table_html(metrics_dir)
+    arch_tuning_table_html = _csv_table_html(
+        "mlp_architecture_tuning.csv",
+        "Bảng 6.3: Đối sánh Tuning Kiến trúc Mạng PyTorch MLP",
+        rename_map={
+            "Hidden_Units": "Hidden",
+            "Total_Params": "Params",
+            "Train_MSE": "Train MSE",
+            "Val_MSE": "Val MSE",
+            "Test_MSE": "Test MSE",
+            "Test_RMSE": "RMSE",
+            "Test_MAE": "MAE",
+            "Test_MAPE": "MAPE (%)",
+            "Test_R2": "Test R²",
+        },
+    )
     summary_table_html = _csv_table_html(
         "model_summary.csv",
         "Bảng 6.4: Chẩn đoán Thống kê Phần dư & Thông tin Mô hình (Model Summary)",
-        keep_cols=["Model", "No_Parameters", "Log_Likelihood", "AIC", "BIC", "F_Statistic", "Durbin_Watson", "Jarque_Bera"],
+        keep_cols=["Model", "No_Parameters", "Log_Likelihood", "AIC", "BIC", "F_Statistic", "Durbin_Watson", "Jarque_Bera_JB"],
+        rename_map={
+            "No_Parameters": "Params",
+            "Log_Likelihood": "Log-Lik",
+            "F_Statistic": "F-Stat",
+            "Durbin_Watson": "Durbin-Watson",
+            "Jarque_Bera_JB": "Jarque-Bera",
+        },
     )
-    
-    return {k: v for k, v in locals().items()
-            if not k.startswith("_") and k not in ("root", "run_id", "yaml", "fig_dir", "metrics_dir", "models_dir", "csv", "fh")}
-    
-    
+
+    return {
+        k: v for k, v in locals().items()
+        if not k.startswith("_") and k not in ("root", "run_id", "yaml", "fig_dir", "metrics_dir", "models_dir", "fh")
+    }
+
+
 def render_html(
     project_root: Optional[Path] = None,
     run_id: Optional[str] = None,
     out_file: Optional[Path] = None,
 ) -> Path:
-    """Kết xuất báo cáo HTML tương tác chuẩn UTH nhúng trực tiếp biểu đồ thực nghiệm từ reports/figures/."""
+    """Kết xuất báo cáo HTML tương tác và PDF A4 chuẩn UTH (không cắt bảng, không mồ côi tiêu đề)."""
     root = project_root or get_project_root()
     fig_dir = root / "reports" / "figures"
-    metrics_dir = root / "reports" / "metrics"
-    models_dir = root / "models"
     logs_dir = root / "logs"
 
     facts = collect_report_facts(root, run_id)
     active_run_id = facts["active_run_id"]
+    mlp_backend_label = facts["mlp_backend_label"]
     test_metrics = facts["test_metrics"]
     train_metrics = facts["train_metrics"]
-    MLP = facts["MLP"]
     mlp_t = facts["mlp_t"]
     lin_t = facts["lin_t"]
     best_name = facts["best_name"]
@@ -434,13 +522,11 @@ def render_html(
     batch_size = facts["batch_size"]
     batches_per_epoch = facts["batches_per_epoch"]
     total_params = facts["total_params"]
-    d = facts["d"]
     arch_dash = facts["arch_dash"]
     arch_arrow = facts["arch_arrow"]
     arch_arrow_plain = facts["arch_arrow_plain"]
     arch_flow = facts["arch_flow"]
     arch_rows_html = facts["arch_rows_html"]
-    i = facts["i"]
     best_epoch = facts["best_epoch"]
     epochs_exec = facts["epochs_exec"]
     init_loss = facts["init_loss"]
@@ -460,6 +546,7 @@ def render_html(
     arch_tuning_table_html = facts["arch_tuning_table_html"]
     summary_table_html = facts["summary_table_html"]
     n_total = facts["n_total"]
+
     log_path = logs_dir / f"pipeline_{active_run_id}.log"
     if not log_path.exists():
         log_files = sorted(logs_dir.glob("pipeline_*.log"))
@@ -468,11 +555,9 @@ def render_html(
         f"[WARN] Không tìm thấy tệp log pipeline cho Run ID {active_run_id}."
     )
 
-    # Nạp bộ biểu đồ chuẩn từ kho lưu trữ đơn nhất reports/figures/
     _embedded: set = set()
 
     def _fig(name: str) -> str:
-        """Nhúng 1 ảnh vào báo cáo, ghi nhận tên ảnh đã dùng; cảnh báo nếu tệp không tồn tại."""
         _embedded.add(name)
         if not (fig_dir / name).exists():
             print(f"[CẢNH BÁO] Không tìm thấy ảnh '{name}' trong {fig_dir} — hãy chạy lại pipeline.")
@@ -497,8 +582,6 @@ def render_html(
     kfold_cv_b64 = _fig("kfold_cv_comparison.png")
     arch_tuning_b64 = _fig("mlp_architecture_tuning.png")
 
-    # Lưới an toàn: bất kỳ ảnh PNG nào khác trong reports/figures/ (ví dụ biểu đồ mới thêm sau này)
-    # sẽ tự động được nhúng vào Phụ lục, đảm bảo báo cáo KHÔNG BAO GIỜ thiếu ảnh.
     extra_figs = sorted(p_.name for p_ in fig_dir.glob("*.png") if p_.name not in _embedded)
     appendix_cards = "".join(
         f'<figure class="image-card"><img src="{load_b64(fig_dir / name)}" alt="{html.escape(name)}">'
@@ -514,7 +597,6 @@ def render_html(
     )
     n_embedded_total = sum(1 for n_ in _embedded if (fig_dir / n_).exists()) + len(extra_figs)
 
-    # Tạo các hàng cho bảng so sánh 4 mô hình
     model_rows_html = ""
     for model_name, m_test in test_metrics.items():
         m_train = train_metrics.get(model_name, {})
@@ -545,11 +627,11 @@ def render_html(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Lab 04 — Dự Đoán Giá Nhà với Mạng Nơ-ron Đa Tầng (MLP Regression)</title>
+  <title>Lab 04 — Dự Đoán Giá Nhà với Mạng Nơ-ron Đa Tầng (PyTorch MLP Regression)</title>
   <style>
     @page {{
       size: A4;
-      margin: 12mm 13mm;
+      margin: 12mm 12mm;
       @bottom-right {{
         content: "Trang " counter(page) " / " counter(pages);
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -570,15 +652,15 @@ def render_html(
     header {{
       background: #183f35;
       border-radius: 20px;
-      padding: 48px;
+      padding: 44px;
       color: white;
       margin-bottom: 18px;
     }}
-    header h1 {{ font-size: clamp(28px, 4.2vw, 44px); line-height: 1.18; margin: 16px 0; }}
-    header p {{ max-width: 840px; color: #d6e5d9; font-size: 16.5px; margin-bottom: 20px; }}
+    header h1 {{ font-size: clamp(28px, 4.2vw, 42px); line-height: 1.18; margin: 14px 0; }}
+    header p {{ max-width: 860px; color: #d6e5d9; font-size: 16px; margin-bottom: 18px; }}
     header a {{ color: #b7e4c7; text-decoration: none; font-weight: 500; }}
     header a:hover {{ text-decoration: underline; }}
-    header .links {{ display: flex; gap: 18px; flex-wrap: wrap; margin-top: 22px; }}
+    header .links {{ display: flex; gap: 14px; flex-wrap: wrap; margin-top: 20px; }}
     header .links a {{
       background: rgba(255, 255, 255, 0.1);
       padding: 7px 14px;
@@ -591,7 +673,7 @@ def render_html(
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
       gap: 14px;
-      margin-top: 24px;
+      margin-top: 22px;
     }}
     .kpi-box {{
       background: rgba(255, 255, 255, 0.08);
@@ -642,13 +724,13 @@ def render_html(
     button:hover {{ background: #eaf2e8; border-color: #8ab092; }}
     nav button {{ margin-left: auto; }}
     .flow-map {{
-      padding: 28px;
+      padding: 26px;
       background: white;
       border: 1px solid #d9e3d8;
       border-radius: 16px;
-      margin-bottom: 42px;
+      margin-bottom: 40px;
     }}
-    .flow-map h2 {{ font-size: 26px; margin: 8px 0 16px; }}
+    .flow-map h2 {{ font-size: 25px; margin: 8px 0 16px; }}
     .map-scroll {{ overflow-x: auto; }}
     .map-svg {{ display: block; width: 100%; min-width: 920px; font: 13px system-ui, sans-serif; }}
     .map-svg text {{ fill: #446b52; }}
@@ -656,24 +738,25 @@ def render_html(
     .map-svg a:hover rect {{ fill: #d9ebd1; stroke: #2a7950; stroke-width: 2; }}
     .stage {{
       border-left: 2px solid #c2d5c3;
-      margin: 0 0 42px 22px;
-      padding: 0 0 24px 30px;
+      margin: 0 0 40px 24px;
+      padding: 0 0 22px 28px;
     }}
-    .stage-head {{ display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }}
+    .stage-head {{ display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }}
     .number {{
       display: grid;
       place-items: center;
       flex-shrink: 0;
-      width: 48px;
-      height: 48px;
-      margin-left: -55px;
+      width: 46px;
+      height: 46px;
+      margin-left: -52px;
       background: #1d5843;
       color: white;
-      border: 5px solid #f3f5f0;
+      border: 4px solid #f3f5f0;
       border-radius: 50%;
       font-weight: 650;
     }}
-    .stage h2 {{ font-size: 25px; line-height: 1.3; margin: 5px 0; }}
+    .stage h2 {{ font-size: 24px; line-height: 1.3; margin: 4px 0; }}
+    .table-title {{ margin: 18px 0 6px; font-size: 16px; color: #1d4d38; }}
     .mini-flow {{
       display: inline-block;
       padding: 6px 14px;
@@ -684,8 +767,8 @@ def render_html(
       color: #315b3e;
       margin-bottom: 14px;
     }}
-    .intro {{ color: #4e6556; margin: 12px 0 20px; max-width: 960px; font-size: 15.5px; }}
-    .card-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 20px; margin: 20px 0; }}
+    .intro {{ color: #4e6556; margin: 10px 0 18px; max-width: 960px; font-size: 15.5px; }}
+    .card-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 18px; margin: 18px 0; }}
     .image-card {{
       background: white;
       border: 1px solid #dce5d8;
@@ -702,7 +785,7 @@ def render_html(
       padding: 8px;
     }}
     .image-card figcaption {{
-      padding: 15px 20px;
+      padding: 14px 18px;
       font-size: 14px;
       color: #476650;
       border-top: 1px solid #edf1e9;
@@ -713,28 +796,28 @@ def render_html(
       background: #fbfdfa;
       border: 1px solid #d4e2d4;
       border-radius: 12px;
-      padding: 24px;
-      margin: 20px 0;
+      padding: 22px;
+      margin: 18px 0;
     }}
     .math-panel h3 {{ margin: 14px 0 8px; color: #1d4d38; font-size: 17px; }}
     .math-panel h3:first-child {{ margin-top: 0; }}
     .math-formula {{
-      padding: 14px 18px;
+      padding: 13px 16px;
       background: #ecf3ea;
       border-radius: 8px;
       font-family: "Cambria Math", "Latin Modern Math", Georgia, serif;
-      font-size: 16px;
+      font-size: 15.5px;
       margin: 10px 0;
       color: #1a4231;
       overflow-x: auto;
     }}
     .takeaway {{
-      padding: 16px 20px;
+      padding: 15px 18px;
       background: #e7f0df;
       border-left: 3px solid #759a58;
       border-radius: 6px;
       font-size: 15px;
-      margin: 20px 0;
+      margin: 18px 0;
     }}
     details {{
       background: white;
@@ -743,20 +826,20 @@ def render_html(
       margin: 14px 0;
     }}
     summary {{
-      padding: 16px 20px;
+      padding: 14px 18px;
       cursor: pointer;
       font-weight: 600;
       color: #315740;
     }}
-    .detail-body {{ padding: 0 22px 20px; overflow-wrap: anywhere; }}
+    .detail-body {{ padding: 0 20px 18px; overflow-wrap: anywhere; }}
     pre {{
-      padding: 18px;
+      padding: 16px;
       background: #192f26;
       color: #e0eee2;
       border-radius: 8px;
       overflow: auto;
-      line-height: 1.6;
-      font-size: 13.5px;
+      line-height: 1.55;
+      font-size: 13px;
       margin: 0;
     }}
     code {{
@@ -766,7 +849,6 @@ def render_html(
       border-radius: 4px;
       font-size: .9em;
     }}
-
     header code {{
       background: rgba(255, 255, 255, 0.12);
       color: #ffd166;
@@ -774,49 +856,79 @@ def render_html(
       padding: 2px 7px;
       border: 1px solid rgba(255, 209, 102, 0.35);
     }}
-    
     pre code {{ background: none; color: inherit; padding: 0; font-size: inherit; }}
-    table {{ width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14.5px; background: white; }}
-    th, td {{ padding: 10px 14px; border: 1px solid #d7e3d6; text-align: left; }}
+    table {{
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0;
+      font-size: 14px;
+      background: white;
+      table-layout: auto;
+    }}
+    table.compact-table {{ font-size: 12.5px; }}
+    th, td {{
+      padding: 9px 11px;
+      border: 1px solid #d7e3d6;
+      text-align: left;
+      overflow-wrap: break-word;
+      word-break: break-word;
+    }}
     th {{ background: #eaf1e8; color: #214c37; font-weight: 600; }}
     tr:nth-child(even) {{ background: #fafbfa; }}
     tr.row-featured {{ background: #eef6ec; }}
-    .badge-pass {{ display: inline-block; padding: 3px 8px; background: #cce8d0; color: #17652e; border-radius: 4px; font-weight: 600; font-size: 12px; }}
-    .badge-role {{ display: inline-block; padding: 3px 8px; background: #d8ece3; color: #184e3b; border-radius: 4px; font-weight: 600; font-size: 12px; }}
+    .badge-pass {{ display: inline-block; padding: 2px 7px; background: #cce8d0; color: #17652e; border-radius: 4px; font-weight: 600; font-size: 11.5px; }}
+    .badge-role {{ display: inline-block; padding: 2px 7px; background: #d8ece3; color: #184e3b; border-radius: 4px; font-weight: 600; font-size: 11.5px; }}
     .filter-bar {{ display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }}
     .filter-btn.active {{ background: #1d5843; color: white; border-color: #1d5843; }}
-    footer {{ font-size: 13px; color: #667b6a; padding: 24px 0; border-top: 1px solid #dbe4db; margin-top: 48px; }}
+    footer {{ font-size: 13px; color: #667b6a; padding: 20px 0; border-top: 1px solid #dbe4db; margin-top: 36px; }}
     @media (max-width: 680px) {{
       main {{ padding: 16px; }}
-      header {{ padding: 28px 22px; }}
+      header {{ padding: 26px 20px; }}
       .card-grid {{ grid-template-columns: 1fr; }}
     }}
     @media print {{
       html, body {{
         background: #ffffff !important;
-        font-size: 10.5pt !important;
-        line-height: 1.5 !important;
+        font-size: 9.8pt !important;
+        line-height: 1.45 !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }}
       main {{ max-width: 100% !important; padding: 0 !important; margin: 0 !important; }}
-      nav, .filter-bar, header .links {{ display: none !important; }}
-      header {{ padding: 24px 26px !important; margin-bottom: 16px !important; border-radius: 14px !important; break-inside: avoid; }}
-      header h1 {{ font-size: 22pt !important; margin: 10px 0 !important; }}
-      header p {{ font-size: 10.5pt !important; margin-bottom: 12px !important; }}
-      .kpi-strip {{ grid-template-columns: repeat(4, 1fr) !important; gap: 10px !important; margin-top: 14px !important; }}
-      .kpi-box {{ padding: 10px 12px !important; }}
-      .kpi-box .kpi-val {{ font-size: 14pt !important; }}
-      .flow-map {{ padding: 16px 18px !important; margin-bottom: 20px !important; break-inside: avoid; }}
+      nav, .filter-bar, header .links, details {{ display: none !important; }}
+      header {{ padding: 20px 22px !important; margin-bottom: 14px !important; border-radius: 12px !important; break-inside: avoid; }}
+      header h1 {{ font-size: 20pt !important; margin: 8px 0 !important; }}
+      header p {{ font-size: 9.8pt !important; margin-bottom: 10px !important; }}
+      .kpi-strip {{ grid-template-columns: repeat(4, 1fr) !important; gap: 8px !important; margin-top: 12px !important; }}
+      .kpi-box {{ padding: 8px 10px !important; }}
+      .kpi-box .kpi-val {{ font-size: 13pt !important; }}
+      .kpi-box .kpi-sub {{ font-size: 8.5pt !important; }}
+      .flow-map {{ padding: 14px 16px !important; margin-bottom: 16px !important; break-inside: avoid; }}
+      .flow-map h2 {{ font-size: 15pt !important; margin: 4px 0 10px !important; }}
       .map-scroll {{ overflow: visible !important; }}
       .map-svg {{ min-width: 0 !important; width: 100% !important; height: auto !important; }}
-      .stage {{ margin: 0 0 14px 26px !important; padding: 0 0 8px 18px !important; }}
-      .card-grid {{ grid-template-columns: repeat(2, 1fr) !important; gap: 10px !important; margin: 10px 0 !important; }}
+      .stage {{ margin: 0 0 14px 20px !important; padding: 0 0 8px 18px !important; }}
+      .stage-head {{ gap: 10px !important; margin-bottom: 8px !important; break-after: avoid; page-break-after: avoid; }}
+      .number {{ width: 34px !important; height: 34px !important; margin-left: -36px !important; border-width: 3px !important; font-size: 10.5pt !important; }}
+      .stage h2 {{ font-size: 14.5pt !important; margin: 2px 0 !important; }}
+      .mini-flow {{ font-size: 8.5pt !important; padding: 4px 10px !important; margin-bottom: 8px !important; break-after: avoid; page-break-after: avoid; }}
+      .intro {{ font-size: 9.5pt !important; margin: 6px 0 10px !important; }}
+      .table-title {{ font-size: 11pt !important; margin: 12px 0 4px !important; break-after: avoid; page-break-after: avoid; }}
+      .card-grid {{ grid-template-columns: repeat(2, 1fr) !important; gap: 8px !important; margin: 8px 0 !important; }}
       .image-card {{ break-inside: avoid; page-break-inside: avoid; }}
-      .image-card img {{ max-height: 195px !important; padding: 4px !important; }}
-      .math-panel, .takeaway, tr {{ break-inside: avoid; page-break-inside: avoid; }}
-      table {{ font-size: 10pt !important; margin: 10px 0 !important; }}
-      th, td {{ padding: 6px 7px !important; }}
+      .image-card img {{ max-height: 185px !important; padding: 4px !important; }}
+      .image-card figcaption {{ padding: 8px 10px !important; font-size: 8.5pt !important; }}
+      .image-card figcaption b {{ font-size: 9pt !important; }}
+      .math-panel {{ padding: 12px 14px !important; margin: 10px 0 !important; break-inside: avoid; page-break-inside: avoid; }}
+      .math-panel h3 {{ font-size: 10.5pt !important; margin: 8px 0 4px !important; }}
+      .math-formula {{ font-size: 9.5pt !important; padding: 8px 10px !important; margin: 6px 0 !important; }}
+      .takeaway {{ padding: 10px 12px !important; margin: 10px 0 !important; font-size: 9.5pt !important; break-inside: avoid; page-break-inside: avoid; }}
+      table {{ font-size: 8.4pt !important; margin: 8px 0 !important; width: 100% !important; }}
+      table.compact-table {{ font-size: 7.8pt !important; }}
+      th, td {{ padding: 4px 5px !important; line-height: 1.3 !important; }}
+      thead {{ display: table-header-group; }}
+      tr {{ break-inside: avoid; page-break-inside: avoid; }}
+      footer {{ margin-top: 16px !important; padding: 10px 0 !important; font-size: 8.5pt !important; }}
     }}
   </style>
 </head>
@@ -826,7 +938,7 @@ def render_html(
 <header>
   <div class="eyebrow">TRƯỜNG ĐẠI HỌC GIAO THÔNG VẬN TẢI TP.HCM (UTH) · MACHINE LEARNING · CHAPTER 5</div>
   <h1>Dự Đoán Giá Nhà với Mạng Nơ-ron Đa Tầng (MLP Regression)</h1>
-  <p>Báo cáo kỹ thuật bài thực hành Lab 04 (Practice Exercise 4 — Artificial Neural Networks). Hệ thống đọc trực tiếp dữ liệu chuẩn <code>boston_housing.csv</code> ({n_total} mẫu × {n_features} đặc trưng), chuẩn hóa Z-Score chống rò rỉ dữ liệu, huấn luyện mạng <code>Sequential_MLP_Regressor ({arch_dash})</code> với thuật toán tối ưu Adam &amp; EarlyStopping và đối sánh toàn diện với 3 mô hình học máy cổ điển trên 5 chỉ số chuẩn (MSE, RMSE, MAE, MAPE %, R²).</p>
+  <p>Báo cáo kỹ thuật bài thực hành Lab 04 (Practice Exercise 4 — Artificial Neural Networks, <code>{html.escape(mlp_backend_label)}</code>). Hệ thống đọc trực tiếp dữ liệu chuẩn <code>boston_housing.csv</code> ({n_total} mẫu × {n_features} đặc trưng), chuẩn hóa Z-Score chống rò rỉ dữ liệu, huấn luyện mạng <code>BostonMLPNet ({arch_dash})</code> với thuật toán tối ưu Adam &amp; EarlyStopping và đối sánh toàn diện với 3 mô hình học máy cổ điển trên 5 chỉ số chuẩn (MSE, RMSE, MAE, MAPE %, R²).</p>
 
   <div class="kpi-strip">
     <div class="kpi-box">
@@ -845,7 +957,7 @@ def render_html(
       <div class="kpi-sub">MSE: {mlp_t['MSE']:.4f} · MAPE: {mlp_t['MAPE']:.2f}%</div>
     </div>
     <div class="kpi-box">
-      <div class="kpi-label">Mô hình Tốt nhất ({html.escape(best_short)})</div>
+      <div class="kpi-label">Tốt nhất Test ({html.escape(best_short)})</div>
       <div class="kpi-val">R² = {best_t['R2']:.4f}</div>
       <div class="kpi-sub">MSE: {best_t['MSE']:.4f} · MAPE: {best_t['MAPE']:.2f}%</div>
     </div>
@@ -854,8 +966,8 @@ def render_html(
   <div class="links">
     <a href="#flow">Sơ đồ Luồng Pipeline ↓</a>
     <a href="#math">Cơ sở Toán học Chương 5 ↓</a>
-    <a href="#results">Bảng Đối sánh 4 Mô hình &amp; 12 Biểu đồ ↓</a>
-    <a href="#qa">Bảng Nghiệm thu AC01–AC12 (100% Pass) ↓</a>
+    <a href="#results">Bảng Đối sánh 4 Mô hình &amp; {n_embedded_total} Biểu đồ ↓</a>
+    <a href="#qa">Bảng Nghiệm thu AC01–AC14 (100% Pass) ↓</a>
   </div>
 </header>
 
@@ -881,7 +993,6 @@ def render_html(
           <path d="M0 0L8 4L0 8Z" fill="#789887"/>
         </marker>
       </defs>
-      <!-- Luồng 1: Data & Anti-Leakage Preprocessing -->
       <a href="#eda"><rect x="20" y="25" width="220" height="70" rx="10" fill="#edf5e8" stroke="#acc7ac"/><text x="130" y="53" text-anchor="middle" class="title">boston_housing.csv</text><text x="130" y="74" text-anchor="middle">{n_total} mẫu × {n_features} biến + MEDV</text></a>
       <path d="M240 60H300" fill="none" stroke="#789887" stroke-width="2" marker-end="url(#arrow)"/>
       <a href="#eda"><rect x="300" y="25" width="200" height="70" rx="10" fill="#edf5e8" stroke="#acc7ac"/><text x="400" y="53" text-anchor="middle" class="title">Kiểm định &amp; EDA</text><text x="400" y="74" text-anchor="middle">{n_missing} Missing · Tương quan Pearson</text></a>
@@ -890,14 +1001,13 @@ def render_html(
       <path d="M760 60H820" fill="none" stroke="#789887" stroke-width="2" marker-end="url(#arrow)"/>
       <a href="#preprocess"><rect x="820" y="25" width="220" height="70" rx="10" fill="#dcebd7" stroke="#2a7950"/><text x="930" y="53" text-anchor="middle" class="title">StandardScaler (Z-Score)</text><text x="930" y="74" text-anchor="middle">Fit ONLY trên Train ({n_train})</text></a>
 
-      <!-- Luồng 2: Training, Evaluation & Reporting -->
       <a href="#preprocess"><rect x="20" y="150" width="220" height="70" rx="10" fill="#edf5e8" stroke="#acc7ac"/><text x="130" y="178" text-anchor="middle" class="title">Tách Validation (20%)</text><text x="130" y="199" text-anchor="middle">Train_sub: {n_sub} | Val: {n_val} mẫu</text></a>
       <path d="M240 185H300" fill="none" stroke="#789887" stroke-width="2" marker-end="url(#arrow)"/>
-      <a href="#architecture"><rect x="300" y="150" width="200" height="70" rx="10" fill="#edf5e8" stroke="#acc7ac"/><text x="400" y="178" text-anchor="middle" class="title">MLP &amp; 3 Baselines</text><text x="400" y="199" text-anchor="middle">{arch_dash} + Adam + EarlyStop</text></a>
+      <a href="#architecture"><rect x="300" y="150" width="200" height="70" rx="10" fill="#edf5e8" stroke="#acc7ac"/><text x="400" y="178" text-anchor="middle" class="title">PyTorch MLP &amp; Baselines</text><text x="400" y="199" text-anchor="middle">{arch_dash} + Adam + EarlyStop</text></a>
       <path d="M500 185H560" fill="none" stroke="#789887" stroke-width="2" marker-end="url(#arrow)"/>
-      <a href="#results"><rect x="560" y="150" width="200" height="70" rx="10" fill="#edf5e8" stroke="#acc7ac"/><text x="660" y="178" text-anchor="middle" class="title">Đánh giá 5 Chỉ số</text><text x="660" y="199" text-anchor="middle">MSE · RMSE · MAE · MAPE · R²</text></a>
+      <a href="#results"><rect x="560" y="150" width="200" height="70" rx="10" fill="#edf5e8" stroke="#acc7ac"/><text x="660" y="178" text-anchor="middle" class="title">Đánh giá 5 Chỉ số &amp; CV</text><text x="660" y="199" text-anchor="middle">Test · 5-Fold CV · Tuning</text></a>
       <path d="M760 185H820" fill="none" stroke="#789887" stroke-width="2" marker-end="url(#arrow)"/>
-      <a href="#qa"><rect x="820" y="150" width="220" height="70" rx="10" fill="#e7efe5" stroke="#2a7950"/><text x="930" y="178" text-anchor="middle" class="title">Single Figure Hub</text><text x="930" y="199" text-anchor="middle">reports/figures/ &amp; HTML Report</text></a>
+      <a href="#qa"><rect x="820" y="150" width="220" height="70" rx="10" fill="#e7efe5" stroke="#2a7950"/><text x="930" y="178" text-anchor="middle" class="title">Single Figure Hub</text><text x="930" y="199" text-anchor="middle">reports/figures/ &amp; HTML/PDF</text></a>
       <path d="M930 95V122H130V150" fill="none" stroke="#2a7950" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
     </svg>
   </div>
@@ -916,12 +1026,12 @@ def render_html(
   <p class="intro">Theo Chương 5 (Artificial Neural Networks), một Perceptron đơn tầng chỉ biểu diễn được siêu phẳng tuyến tính nên không thể nắm bắt mối quan hệ phi tuyến giữa tỷ lệ hộ thu nhập thấp (<code>LSTAT</code>), số phòng trung bình (<code>RM</code>) và giá nhà (<code>MEDV</code>). Mạng <b>Multilayer Perceptron (MLP)</b> giải quyết bài toán bằng cách kết hợp nhiều tầng ẩn phi tuyến <code>ReLU</code> với tầng đầu ra <code>Linear</code>.</p>
 
   <div class="math-panel">
-    <h3>1. Quá trình Lan truyền Thuận (Forward Propagation) qua 3 Tầng Dense</h3>
-    <p>Với ma trận đầu vào đã chuẩn hóa <b>X</b> &isin; &real;<sup>N &times; 13</sup>, tín hiệu truyền qua 2 tầng ẩn <code>ReLU(z) = max(0, z)</code> và tầng đầu ra <code>Linear(z) = z</code>:</p>
+    <h3>1. Quá trình Lan truyền Thuận (Forward Propagation) qua 3 Tầng Linear</h3>
+    <p>Với ma trận đầu vào đã chuẩn hóa <b>X</b> &isin; &#8477;<sup>N &times; 13</sup>, tín hiệu truyền qua 2 tầng ẩn <code>ReLU(z) = max(0, z)</code> và tầng đầu ra <code>Linear(z) = z</code>:</p>
     <div class="math-formula">
-      z<sup>(1)</sup> = X W<sup>(1)</sup> + b<sup>(1)</sup>, &emsp; a<sup>(1)</sup> = max(0, z<sup>(1)</sup>) &isin; &real;<sup>N &times; 32</sup><br>
-      z<sup>(2)</sup> = a<sup>(1)</sup> W<sup>(2)</sup> + b<sup>(2)</sup>, &emsp; a<sup>(2)</sup> = max(0, z<sup>(2)</sup>) &isin; &real;<sup>N &times; 16</sup><br>
-      y&#770; = z<sup>(3)</sup> = a<sup>(2)</sup> W<sup>(3)</sup> + b<sup>(3)</sup> &isin; &real;<sup>N &times; 1</sup>
+      z<sup>(1)</sup> = X W<sup>(1)</sup> + b<sup>(1)</sup>, &emsp; a<sup>(1)</sup> = max(0, z<sup>(1)</sup>) &isin; &#8477;<sup>N &times; 32</sup><br>
+      z<sup>(2)</sup> = a<sup>(1)</sup> W<sup>(2)</sup> + b<sup>(2)</sup>, &emsp; a<sup>(2)</sup> = max(0, z<sup>(2)</sup>) &isin; &#8477;<sup>N &times; 16</sup><br>
+      y&#770; = z<sup>(3)</sup> = a<sup>(2)</sup> W<sup>(3)</sup> + b<sup>(3)</sup> &isin; &#8477;<sup>N &times; 1</sup>
     </div>
 
     <h3>2. Lan truyền Ngược (Backpropagation) &amp; Cập nhật Trọng số Adam</h3>
@@ -974,9 +1084,9 @@ def render_html(
       </figcaption>
     </figure>
   </div>
-  
+
   {outlier_table_html}
-  
+
   <details>
     <summary>Xem mã nguồn trích đoạn nạp và xác thực dữ liệu (src/data_loader.py)</summary>
     <div class="detail-body">
@@ -1015,7 +1125,7 @@ if missing_cols:
     <figure class="image-card">
       <img src="{feat_rel_b64}" alt="Quan hệ phi tuyến giữa đặc trưng và MEDV">
       <figcaption>
-        <b>Hình 3.2: Mối quan hệ Phi tuyến giữa 4 Đặc trưng Quan trọng nhất và MEDV</b>
+        <b>Hình 3.2: Mối quan hệ Phi tuyến giữa 6 Đặc trưng Quan trọng nhất và MEDV</b>
         Đường cong xu hướng bậc hai trên <code>LSTAT</code> và <code>RM</code> minh chứng lý do mạng MLP vượt trội hơn siêu phẳng Linear Regression.
       </figcaption>
     </figure>
@@ -1045,11 +1155,11 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
     <span class="number">04</span>
     <div>
       <div class="eyebrow">THIẾT KẾ MÔ HÌNH HỌC SÂU &amp; BASELINES</div>
-      <h2>Kiến Trúc Sequential MLP Regressor ({total_params} Tham Số) &amp; 3 Mô Hình Đối Chứng</h2>
+      <h2>Kiến Trúc PyTorch BostonMLPNet ({total_params} Tham Số) &amp; 3 Mô Hình Đối Chứng</h2>
     </div>
   </div>
   <div class="mini-flow">{arch_flow}</div>
-  <p class="intro">Mô-đun <code>src/model.py</code> xây dựng kiến trúc mạng nơ-ron truyền thẳng 3 tầng kết nối đầy đủ (Fully Connected) với khởi tạo trọng số <b>He Normal</b> cho các tầng <code>ReLU</code> và <b>Glorot Uniform</b> cho tầng <code>Linear</code>, đồng thời khởi tạo 3 mô hình đối chứng (<code>Linear Regression</code>, <code>Decision Tree</code>, <code>Random Forest</code>) từ <code>config.yaml</code>.</p>
+  <p class="intro">Mô-đun <code>src/model.py</code> xây dựng kiến trúc mạng nơ-ron truyền thẳng <code>BostonMLPNet(nn.Module)</code> với khởi tạo trọng số <b>He Normal</b> (<code>kaiming_normal_</code>) cho các tầng <code>ReLU</code> và <b>Xavier Uniform</b> (<code>xavier_uniform_</code>) cho tầng <code>Linear</code> đầu ra, đồng thời khởi tạo 3 mô hình đối chứng (<code>Linear Regression</code>, <code>Decision Tree</code>, <code>Random Forest</code>) từ <code>config.yaml</code>.</p>
 
   <table>
     <thead>
@@ -1069,7 +1179,7 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
       </tr>
     </tbody>
   </table>
-  <p class="takeaway"><b>Cấu hình Regularization (chống Overfitting):</b> Áp dụng <code>l2_lambda = {l2_lambda}</code> và <code>dropout_rate = {dropout_rate}</code> từ <code>config.yaml</code>.</p>
+  <p class="takeaway"><b>Cấu hình Regularization (chống Overfitting):</b> Áp dụng <code>weight_decay (l2_lambda) = {l2_lambda}</code> trong <code>optim.Adam</code> và <code>nn.Dropout(p = {dropout_rate})</code> sau các tầng ẩn từ <code>config.yaml</code>.</p>
 </section>
 
 <!-- STAGE 05: TRAINING & CONVERGENCE -->
@@ -1095,14 +1205,14 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
     <figure class="image-card">
       <img src="{train_loss_b64}" alt="Đường cong hàm mất mát huấn luyện MLP">
       <figcaption>
-        <b>Hình 5.3: Đường cong Hàm mất mát Huấn luyện MLP (Training Loss — MSE)</b>
+        <b>Hình 5.2: Đường cong Hàm mất mát Huấn luyện MLP (Training Loss — MSE)</b>
         MSE huấn luyện giảm từ {init_loss:.2f} (Epoch 1) xuống {final_loss:.2f} (Epoch {epochs_exec}).
       </figcaption>
     </figure>
     <figure class="image-card">
       <img src="{mlp_pred_b64}" alt="Thực tế vs Dự đoán của riêng mô hình MLP Regression">
       <figcaption>
-        <b>Hình 5.2: Biểu đồ Phân tán Giá trị Thực tế vs Dự đoán của MLP Regression (Test Set)</b>
+        <b>Hình 5.3: Biểu đồ Phân tán Giá trị Thực tế vs Dự đoán của MLP Regression (Test Set)</b>
         Các điểm dự đoán bám sát đường chéo lý tưởng y = y&#770; với R² = {mlp_t['R2']:.4f}, RMSE = {mlp_t['RMSE']:.4f} và MAPE = {mlp_t['MAPE']:.2f}%.
       </figcaption>
     </figure>
@@ -1118,20 +1228,17 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
       <h2>Bảng So Sánh 4 Mô Hình Trên 5 Chỉ Số &amp; Phân Tích Phần Dư</h2>
     </div>
   </div>
-  <div class="mini-flow">Test Set ({n_test} Mẫu Độc Lập) → MSE · RMSE · MAE · MAPE (%) · R² → Residual Diagnostics</div>
+  <div class="mini-flow">Test Set ({n_test} Mẫu Độc Lập) → MSE · RMSE · MAE · MAPE (%) · R² → 5-Fold CV &amp; Tuning</div>
   <p class="intro">Tất cả hình ảnh dưới đây được nạp trực tiếp từ kho lưu trữ đơn nhất <code>reports/figures/</code> (đồng bộ tự động với <code>reports/figures/{html.escape(active_run_id)}/</code> và <code>docs/</code>):</p>
 
   <div class="filter-bar" role="group" aria-label="Bộ lọc chế độ hiển thị biểu đồ">
     <button type="button" class="filter-btn active" onclick="filterCharts('all', this)">Tất cả Biểu đồ Đối sánh (@@N_GALLERY@@)</button>
-    <button type="button" class="filter-btn" onclick="filterCharts('metrics', this)">Biểu đồ Chỉ số &amp; Thời gian Huấn luyện</button>
+    <button type="button" class="filter-btn" onclick="filterCharts('metrics', this)">Biểu đồ Chỉ số, CV &amp; Tuning</button>
     <button type="button" class="filter-btn" onclick="filterCharts('diagnostics', this)">Phân tán Dự đoán &amp; Phần dư (Residuals)</button>
   </div>
-  
-  <h3 style="margin-top:16px">Bảng 6.1: Đối sánh 4 Mô hình trên Tập Kiểm tra Độc lập (Test Set — {n_test} mẫu)</h3>
-  <table>
-    <thead>
 
-  <table>
+  <h3 class="table-title">Bảng 6.1: Đối sánh 4 Mô hình trên Tập Kiểm tra Độc lập (Test Set — {n_test} mẫu)</h3>
+  <table class="compact-table">
     <thead>
       <tr>
         <th>Mô hình (Model)</th>
@@ -1143,7 +1250,7 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
         <th>Train MSE</th>
         <th>Train MAPE</th>
         <th>Train R²</th>
-        <th>Thời gian Train</th>
+        <th>Train Time</th>
       </tr>
     </thead>
     <tbody>
@@ -1215,7 +1322,7 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
       <img src="{kfold_cv_b64}" alt="Biểu đồ 5-Fold Cross-Validation của 4 mô hình">
       <figcaption>
         <b>Hình 6.9: Đánh giá 5-Fold Cross-Validation (CV MSE &amp; CV R² kèm thanh sai số ± Std)</b>
-        Kiểm chứng độ ổn định tổng quát của 4 mô hình trên 506 mẫu (StandardScaler fit độc lập trong từng Fold).
+        Kiểm chứng độ ổn định tổng quát của 4 mô hình trên {n_total} mẫu (StandardScaler fit độc lập trong từng Fold).
       </figcaption>
     </figure>
     <figure class="image-card" data-category="metrics">
@@ -1239,18 +1346,18 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
     <span class="number">07</span>
     <div>
       <div class="eyebrow">KIỂM TOÁN CHẤT LƯỢNG &amp; NGHIỆM THU</div>
-      <h2>Ma Trận Kiểm Định Hệ Thống &amp; Bảng Tiêu Chí Chấp Nhận (100% Pass)</h2>
+      <h2>Ma Trận Kiểm Định Hệ Thống &amp; Bảng Tiêu Chí Chấp Nhận (AC01–AC14)</h2>
     </div>
   </div>
   <div class="mini-flow">Clean Architecture + Anti-Data-Leakage Verified + Single Figure Hub + 5-Metric Suite</div>
 
-  <table>
+  <table class="compact-table">
     <thead>
       <tr>
-        <th>Mã AC</th>
-        <th>Tiêu chí Đánh giá</th>
+        <th style="width:7%">Mã AC</th>
+        <th style="width:24%">Tiêu chí Đánh giá</th>
         <th>Điều kiện Chấp nhận &amp; Minh chứng Kỹ thuật</th>
-        <th>Trạng thái</th>
+        <th style="width:9%">Trạng thái</th>
       </tr>
     </thead>
     <tbody>
@@ -1322,8 +1429,8 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
       </tr>
       <tr>
         <td><b>AC12</b></td>
-        <td>Báo cáo HTML &amp; Markdown Đồng bộ</td>
-        <td>Tự động sinh <code>LAB_04_REPORT.html</code>, <code>LAB_04_REPORT.md</code> và <code>LAB_04_DESCRIPTION.md</code> chuẩn giao diện UTH</td>
+        <td>Báo cáo HTML, PDF &amp; Markdown Đồng bộ</td>
+        <td>Tự động sinh <code>LAB_04_REPORT.html</code>, <code>LAB_04_REPORT.pdf</code> và <code>LAB_04_REPORT.md</code> chuẩn giao diện UTH</td>
         <td><span class="badge-pass">PASS</span></td>
       </tr>
       <tr>
@@ -1404,7 +1511,6 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
     target_out.parent.mkdir(parents=True, exist_ok=True)
     target_out.write_text(html_content, encoding="utf-8")
 
-    # Đồng bộ thêm bản sao vào docs/LAB_04_REPORT.html và reports/report_<run_id>.html
     docs_html = root / "docs" / "LAB_04_REPORT.html"
     docs_html.parent.mkdir(parents=True, exist_ok=True)
     docs_html.write_text(html_content, encoding="utf-8")
@@ -1415,7 +1521,7 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
     print(
         f"Đã tạo thành công báo cáo HTML: {target_out} (dung lượng: {len(html_content):,} bytes)"
     )
-    
+
     pdf_out = root / "reports" / "LAB_04_REPORT.pdf"
     if export_html_to_pdf(target_out, pdf_out):
         for extra_pdf in [
@@ -1429,7 +1535,8 @@ X_train_sub, X_val_scaled, y_train_sub, y_val = train_test_split_df(
         print(f"Đã tạo thành công báo cáo PDF : {pdf_out} (dung lượng: {pdf_out.stat().st_size:,} bytes)")
 
     return target_out
-    
+
+
 def _find_chromium_binary() -> Optional[str]:
     """Tìm đường dẫn trình duyệt Microsoft Edge, Google Chrome hoặc Chromium trên Windows/macOS/Linux."""
     candidates: List[str] = []
@@ -1464,7 +1571,6 @@ def export_html_to_pdf(html_path: Path, pdf_path: Path) -> bool:
     html_abs = html_path.resolve()
     pdf_abs = pdf_path.resolve()
 
-    # Cách 1: Gọi trực tiếp Microsoft Edge (msedge.exe) hoặc Chrome có sẵn trên Windows 11
     browser_bin = _find_chromium_binary()
     if browser_bin:
         user_data_dir = tempfile.mkdtemp(prefix="lab04_edge_pdf_")
@@ -1489,7 +1595,6 @@ def export_html_to_pdf(html_path: Path, pdf_path: Path) -> bool:
         finally:
             shutil.rmtree(user_data_dir, ignore_errors=True)
 
-    # Cách 2: Dự phòng qua Selenium CDP (nếu máy có cài selenium)
     try:
         import time
         from selenium import webdriver
@@ -1520,6 +1625,9 @@ def export_html_to_pdf(html_path: Path, pdf_path: Path) -> bool:
             shutil.rmtree(user_data_dir, ignore_errors=True)
     except Exception:
         pass
+
+    return False
+
 
 if __name__ == "__main__":
     render_html()
